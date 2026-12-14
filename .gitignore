@@ -1,5 +1,101 @@
-bin/
-obj/
-logs/
+# .NET
+**/bin/
+**/obj/
+**/*.user
+**/*.suo
+**/*.userprefs
+**/*.csproj.user
+*.dll
+*.exe
+*.pdb
+*.cache
+
+# Build results
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+[Aa][Rr][Mm]/
+[Aa][Rr][Mm]64/
+bld/
+[Bb]in/
+[Oo]bj/
+[Ll]og/
+[Ll]ogs/
+
+# User secrets & config
+**/appsettings.*.json
+!**/appsettings.json
+!**/appsettings.Example.json
+**/secrets.json
+**/.secrets/
 secrets/
+
+# Docker
+.docker/
+docker-compose.override.yml
+
+# Database
+*.mdf
+*.ldf
+*.sqlite
+*.db
+
+# Environment
 .env
+.env.*
+!.env.example
+
+# IDE / Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs/
+**/logs/
+
+# Test results
+**/TestResults/
+**/*.trx
+**/coverage/
+**/coverage.opencover.xml
+
+# NuGet
+packages/
+**/packages/
+*.nupkg
+*.snupkg
+**/nuget.config
+
+# AFIP Certificates (NUNCA commitear)
+**/certificados/
+**/*.pfx
+**/*.cer
+**/*.crt
+**/*.key
+**/*.pem
+
+# Frontend (Vite)
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/.env*
+!frontend/.env.example
+
+# OS
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# Misc
+*.tmp
+*.temp
+*.bak
+*.old
+__pycache__/

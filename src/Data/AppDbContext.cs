@@ -288,8 +288,8 @@ public class AppDbContext : DbContext
         // ConteoFisico relationships
         b.Entity<ConteoFisicoItem>().HasOne(x => x.ConteoFisico).WithMany(x => x.Items).HasForeignKey(x => new { x.ConteoFisicoId, x.SucursalId }).HasPrincipalKey(x => new { x.Id, x.SucursalId }).OnDelete(DeleteBehavior.Cascade);
         // CambioTalle relationships
-        b.Entity<CambioTalle>().HasOne(x => x.VarianteDevuelta).WithMany().HasForeignKey(x => new { x.VarianteDevueltaId, x.SucursalId }).HasPrincipalKey(x => new { x.Id, x.SucursalId }).OnDelete(DeleteBehavior.Restrict);
-        b.Entity<CambioTalle>().HasOne(x => x.VarianteVendida).WithMany().HasForeignKey(x => new { x.VarianteVendidaId, x.SucursalId }).HasPrincipalKey(x => new { x.Id, x.SucursalId }).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<CambioTalle>().HasOne(x => x.VarianteDevuelta).WithMany().HasForeignKey(x => x.VarianteDevueltaId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<CambioTalle>().HasOne(x => x.VarianteVendida).WithMany().HasForeignKey(x => x.VarianteVendidaId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<CambioTalle>().HasOne(x => x.MovimientoDevolucion).WithMany().HasForeignKey(x => new { x.MovimientoDevolucionId, x.SucursalId }).HasPrincipalKey(x => new { x.Id, x.SucursalId }).OnDelete(DeleteBehavior.Restrict);
         b.Entity<CambioTalle>().HasOne(x => x.MovimientoVenta).WithMany().HasForeignKey(x => new { x.MovimientoVentaId, x.SucursalId }).HasPrincipalKey(x => new { x.Id, x.SucursalId }).OnDelete(DeleteBehavior.Restrict);
         // ReservaStock y Pedido no tienen navegaciones de colección en el padre, se accede via FK en ReservaStock
