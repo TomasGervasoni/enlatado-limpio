@@ -1,0 +1,19 @@
+```mermaid
+C4Context
+    title Contexto C4 — Ecommerce Enlatado
+    Person(dueno, Dueño / Admin de empresa, Administra sucursales, usuarios, precios y reportes. Requiere TOTP.)
+    Person(vendedor, Vendedor / Cajero, Usa POS táctil, busca productos, cobra y cierra caja en su sucursal.)
+    Person(contador, Contador, Consulta ventas, reportes y comprobantes ARCA.)
+    Person(superadmin, SuperAdmin de plataforma, Opera la plataforma SaaS. Único actor sin sucursal.)
+    System(enlatado, Ecommerce Enlatado, Sistema enlatado de gestión comercial multi-sucursal para kioscos, indumentaria y ferreterías. Modalidad SaaS u on-prem por cliente.)
+    System_Ext(arca, ARCA — WSFEv1, Servicio externo SOAP argentino que autoriza comprobantes y devuelve el CAE.)
+    System_Ext(mp, MercadoPago / Toque, Procesa pagos con tarjeta, QR y transferencia; confirma por webhooks firmados.)
+    System_Ext(gh, GitHub Actions, CI/CD: build, tests, escaneo de vulnerabilidades e imagen Docker.)
+    Rel(dueno, enlatado, Opera la PWA)
+    Rel(vendedor, enlatado, Registra ventas, stock y arqueos desde el POS)
+    Rel(contador, enlatado, Consulta reportes y facturas)
+    Rel(superadmin, enlatado, Administra empresas y planes)
+    Rel(enlatado, arca, Solicita autorización de comprobantes, FECAESolicitar por SOAP HTTPS)
+    Rel(enlatado, mp, Cobra y reconcilia pagos, webhooks firmados e idempotentes)
+    Rel(gh, enlatado, Despliega API y frontend con health checks)
+```

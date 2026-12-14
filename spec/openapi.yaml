@@ -1,0 +1,4620 @@
+openapi: 3.1.0
+info:
+  title: Ecommerce Enlatado API
+  version: 1.0.0
+  description: |
+    API para sistema de gestión comercial multi-sucursal (POS, Stock, Clientes, Caja, Compras, ARCA, Pagos).
+    
+    **Autenticación**: JWT Bearer (RS256, 15 min) + Refresh Token opaco (30 días, rotación) + TOTP 2FA obligatorio para Admin/SuperAdmin.
+    
+    **Multi-tenancy**: La sucursal se resuelve desde el claim JWT `sucursal_id`. En desarrollo local puede usarse header `X-Sucursal-Id`.
+    
+    **Versionado**: Todas las rutas bajo `/api/v1/`.
+    
+    **Errores**: Formato RFC 9457 `ProblemDetails` en todos los 4xx/5xx.
+    
+    **Paginación**: Estándar `page` (1-based) y `pageSize` (máx 100). Respuesta con `data`, `page`, `pageSize`, `totalItems`, `totalPages`.
+    
+    **Dinero**: `decimal` con 2 decimales (formato `number`, `format: decimal`). Cantidades: `integer` o `number` con 3 decimales según contexto.
+    
+    **Idempotencia**: Endpoints mutantes aceptan header `Idempotency-Key` (UUID) para reintentos seguros.
+  contact:
+    name: Ecommerce Enlatado
+    email: soporte@enlatado.com.ar
+  license:
+    name: Propietario
+    url: https://enlatado.com.ar/licencia
+servers:
+  - url: http://localhost:5000/api/v1
+    description: Desarrollo local (Docker Compose)
+  - url: https://api.enlatado.local/api/v1
+    description: Desarrollo local con HTTPS (dev certs)
+  - url: https://api.enlatado.com.ar/api/v1
+    description: Producción SaaS (AWS ECS + RDS)
+  - url: http://localhost:8080/api/v1
+    description: On-premise cliente (Docker local)
+security:
+  - BearerAuth: []
+  - BearerAuth: [TotpChallenge]
+
+tags:
+  - name: Auth
+    description: Autenticación, login, refresh, 2FA/TOTP, logout
+  - name: Usuarios
+    description: Gestión de usuarios y roles (Admin/SuperAdmin)
+  - name: Sucursales
+    description: Gestión de sucursales y puntos de venta ARCA
+  - name: Productos
+    description: Catálogo, stock, variantes, atributos dinámicos
+  - name: Ventas
+    description: POS, ventas, facturación ARCA, pagos
+  - name: Clientes
+    description: Ficha cliente, cuenta corriente, fidelización
+  - name: Caja
+    description: Aperturas, cierres, arqueos, movimientos de efectivo
+  - name: Compras
+    description: Proveedores, órdenes de compra, recepción, facturas proveedor
+  - name: Reportes
+    description: Ventas diarias, stock bajo, top productos, caja, cta cte
+  - name: ARCA
+    description: WSFEv1 - CAE, comprobantes, parámetros, certificados
+  - name: Pagos
+    description: MercadoPago, QR, Transferencia, Webhooks, Reconciliación
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        JWT RS256 de 15 minutos. Incluye claims: `sub` (userId), `email`, `role`, `sucursal_id`, `empresa_id`, `perm[]`.
+        Obtenido vía `POST /auth/login` o `POST /auth/refresh`.
+    TotpChallenge:
+      type: apiKey
+      name: X-TOTP-Code
+      in: header
+      description: |
+        Código TOTP de 6 dígitos (Google Authenticator, Authy, etc.).
+        Requerido cuando el login responde `requires2FA: true` o en endpoints sensibles (configuración ARCA, usuarios).
+
+  schemas:
+    # ============================================================
+    # COMUNES / BASE
+    # ============================================================
+    ProblemDetails:
+      type: object
+      description: RFC 9457 - Errores estandarizados
+      properties:
+        type:
+          type: string
+          format: uri
+          example: "https://tools.ietf.org/html/rfc7231#section-6.5.1"
+        title:
+          type: string
+          example: "Uno o más errores de validación"
+        status:
+          type: integer
+          format: int32
+          example: 400
+        detail:
+          type: string
+          nullable: true
+          example: "El campo 'email' es obligatorio."
+        instance:
+          type: string
+          nullable: true
+          example: "/api/v1/productos"
+        traceId:
+          type: string
+          example: "0HN3K8J2-4A7B-9C1D-E2F3-123456789ABC"
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+          nullable: true
+          example:
+            email:
+              - "El campo email es obligatorio."
+            password:
+              - "La contraseña debe tener al menos 8 caracteres."
+
+    PagedResponse:
+      type: object
+      description: Envelope estándar para listas paginadas
+      required:
+        - data
+        - page
+        - pageSize
+        - totalItems
+        - totalPages
+      properties:
+        data:
+          type: array
+          items: {}
+        page:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        pageSize:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 100
+          example: 20
+        totalItems:
+          type: integer
+          format: int64
+          example: 156
+        totalPages:
+          type: integer
+          format: int32
+          example: 8
+
+    IdempotencyKeyHeader:
+      name: Idempotency-Key
+      in: header
+      description: |
+        Clave de idempotencia (UUID v4) para reintentos seguros en endpoints mutantes.
+        El servidor guarda el resultado por 24h. Si se reenvía la misma clave, devuelve la respuesta original sin reprocesar.
+      required: false
+      schema:
+        type: string
+        format: uuid
+        example: "550e8400-e29b-41d4-a716-446655440000"
+
+    SucursalIdHeader:
+      name: X-Sucursal-Id
+      in: header
+      description: |
+        Override de sucursal (solo desarrollo / SuperAdmin). En producción se usa el claim JWT `sucursal_id`.
+      required: false
+      schema:
+        type: integer
+        format: int32
+        minimum: 1
+        example: 1
+
+    # ============================================================
+    # ENUMS
+    # ============================================================
+    RolTipo:
+      type: string
+      enum: [SuperAdmin, Admin, Vendedor, Cajero, Contador]
+      description: Roles del sistema. SuperAdmin = plataforma; Admin = empresa; resto = sucursal.
+
+    PlanTipo:
+      type: string
+      enum: [Perpetua, SaaS]
+      description: Tipo de licencia de la empresa.
+
+    UnidadMedida:
+      type: string
+      enum: [Unidad, Kilogramo, Metro, Litro, Pack, Caja]
+      description: Unidad de medida del producto/variante.
+
+    EstadoVenta:
+      type: string
+      enum: [Pendiente, Confirmada, Cancelada, Devuelta]
+      description: Estados del ciclo de vida de una venta.
+
+    MedioPago:
+      type: string
+      enum: [Efectivo, MercadoPago, Toque, Transferencia, TarjetaDebito, TarjetaCredito, Cheque, CuentaCorriente]
+      description: Medios de pago aceptados.
+
+    EstadoPago:
+      type: string
+      enum: [Pendiente, Aprobado, Rechazado, Devuelto]
+      description: Estado de un pago individual dentro de una venta.
+
+    ComprobanteTipo:
+      type: integer
+      enum: [1, 6, 11, 3, 8, 13]
+      description: |
+        Tipos AFIP WSFEv1:
+        - 1 = Factura A
+        - 6 = Factura B
+        - 11 = Factura C
+        - 3 = Nota Crédito A
+        - 8 = Nota Crédito B
+        - 13 = Nota Crédito C
+
+    EstadoCompra:
+      type: string
+      enum: [Pendiente, Recibida, Facturada, Cancelada]
+      description: Estados de una orden de compra a proveedor.
+
+    EstadoArqueo:
+      type: string
+      enum: [Abierto, Cerrado, ConDiferencia]
+      description: Estado de un arqueo de caja.
+
+    TipoMovimientoCaja:
+      type: string
+      enum: [Entrada, Salida, Apertura, Cierre, Ajuste]
+      description: Tipo de movimiento en la caja.
+
+    TipoMovimientoCtaCte:
+      type: string
+      enum: [Debito, Credito]
+      description: Débito (venta a cuenta) / Crédito (pago de cliente).
+
+    TipoDocumentoArca:
+      type: integer
+      enum: [80, 86, 87, 89, 90, 91, 92, 93, 94, 95, 96, 99]
+      description: |
+        Tipos de documento ARCA (ex AFIP): 80=CUIT, 86=CUIL, 87=CDI, 89=LE, 90=LC, 91=CI Extranjera, 92=EN, 93=DNI, 94=Pasaporte, 95=CI Bs.As., 96=CI Policía, 99=Otro.
+
+    # ============================================================
+    # AUTH
+    # ============================================================
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          example: "vendedor@sucursal1.com"
+        password:
+          type: string
+          format: password
+          minLength: 8
+          example: "Password123!"
+        totpCode:
+          type: string
+          pattern: '^\d{6}$'
+          description: Código TOTP de 6 dígitos. Obligatorio si el usuario tiene 2FA habilitado.
+          example: "123456"
+        rememberMe:
+          type: boolean
+          default: false
+          description: Si true, refresh token expira en 30 días; si false, 7 días.
+
+    RefreshRequest:
+      type: object
+      required: [refreshToken]
+      properties:
+        refreshToken:
+          type: string
+          description: Token opaco recibido en login/refresh anterior.
+
+    TokenResponse:
+      type: object
+      required: [accessToken, refreshToken, expiresIn, requires2FA]
+      properties:
+        accessToken:
+          type: string
+          description: JWT RS256, 15 minutos (900 segundos).
+          example: "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9..."
+        refreshToken:
+          type: string
+          description: Token opaco, 30 días (o 7 si !rememberMe). Guardar seguro (HttpOnly cookie o secure storage).
+          example: "opq_abcdef123456..."
+        expiresIn:
+          type: integer
+          format: int32
+          description: Segundos de validez del access token.
+          example: 900
+        requires2FA:
+          type: boolean
+          description: True si el usuario tiene 2FA habilitado y no proveyó código en login.
+        totpSetup:
+          $ref: '#/components/schemas/TotpSetup'
+          description: Presente solo en primer login si usuario requiere 2FA y no tiene secret configurado.
+
+    TotpSetup:
+      type: object
+      required: [secret, qrCodeUrl, manualEntryKey]
+      properties:
+        secret:
+          type: string
+          description: Secret Base32 para ingresar manualmente en la app autenticadora.
+          example: "JBSWY3DPEHPK3PXP"
+        qrCodeUrl:
+          type: string
+          format: uri
+          description: Data URI PNG del QR (data:image/png;base64,...). Escanear con Google Authenticator/Authy.
+          example: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg..."
+        manualEntryKey:
+          type: string
+          description: Clave legible para entrada manual (espacios cada 4 chars).
+          example: "JBSW Y3DP EHPK 3PXP"
+
+    VerifyTotpRequest:
+      type: object
+      required: [code]
+      properties:
+        code:
+          type: string
+          pattern: '^\d{6}$'
+          example: "123456"
+
+    LogoutRequest:
+      type: object
+      required: [refreshToken]
+      properties:
+        refreshToken:
+          type: string
+          description: "Token a revocar (opcional: si no se envía, revoca todos del usuario actual)."
+        revokeAll:
+          type: boolean
+          default: false
+          description: Si true, revoca todos los refresh tokens del usuario.
+
+    ChangePasswordRequest:
+      type: object
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword:
+          type: string
+          format: password
+        newPassword:
+          type: string
+          format: password
+          minLength: 8
+
+    # ============================================================
+    # USUARIOS
+    # ============================================================
+    Usuario:
+      type: object
+      required: [id, empresaId, email, nombreCompleto, rol, activo, requiere2FA, creado]
+      properties:
+        id:
+          type: integer
+          format: int32
+          example: 1
+        empresaId:
+          type: integer
+          format: int32
+          example: 1
+        sucursalId:
+          type: integer
+          format: int32
+          nullable: true
+          description: Null para SuperAdmin/Admin empresa.
+          example: 1
+        email:
+          type: string
+          format: email
+          example: "admin@empresa.com"
+        nombreCompleto:
+          type: string
+          example: "Juan Pérez"
+        rol:
+          $ref: '#/components/schemas/RolTipo'
+        activo:
+          type: boolean
+          example: true
+        requiere2FA:
+          type: boolean
+          description: Obligatorio para Admin/SuperAdmin.
+          example: true
+        ultimoLogin:
+          type: string
+          format: date-time
+          nullable: true
+        creado:
+          type: string
+          format: date-time
+        actualizado:
+          type: string
+          format: date-time
+          nullable: true
+
+    UsuarioCrearRequest:
+      type: object
+      required: [email, password, nombreCompleto, rol]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          format: password
+          minLength: 8
+        nombreCompleto:
+          type: string
+          minLength: 2
+          maxLength: 150
+        rol:
+          $ref: '#/components/schemas/RolTipo'
+        sucursalId:
+          type: integer
+          format: int32
+          nullable: true
+          description: Requerido si rol != SuperAdmin y != Admin.
+        activo:
+          type: boolean
+          default: true
+
+    UsuarioActualizarRequest:
+      type: object
+      properties:
+        nombreCompleto:
+          type: string
+          minLength: 2
+          maxLength: 150
+        rol:
+          $ref: '#/components/schemas/RolTipo'
+        sucursalId:
+          type: integer
+          format: int32
+          nullable: true
+        activo:
+          type: boolean
+        requiere2FA:
+          type: boolean
+
+    # ============================================================
+    # SUCURSALES
+    # ============================================================
+    Sucursal:
+      type: object
+      required: [id, empresaId, nombre, puntoVentaArca, esPrincipal, activa]
+      properties:
+        id:
+          type: integer
+          format: int32
+        empresaId:
+          type: integer
+          format: int32
+        nombre:
+          type: string
+          maxLength: 100
+        direccion:
+          type: string
+          nullable: true
+          maxLength: 200
+        telefono:
+          type: string
+          nullable: true
+          maxLength: 50
+        email:
+          type: string
+          format: email
+          nullable: true
+        puntoVentaArca:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 9999
+          description: Punto de venta ARCA (1-9999) para WSFEv1.
+        esPrincipal:
+          type: boolean
+        activa:
+          type: boolean
+
+    SucursalCrearRequest:
+      type: object
+      required: [nombre, puntoVentaArca]
+      properties:
+        nombre:
+          type: string
+          minLength: 1
+          maxLength: 100
+        direccion:
+          type: string
+          maxLength: 200
+          nullable: true
+        telefono:
+          type: string
+          maxLength: 50
+          nullable: true
+        email:
+          type: string
+          format: email
+          nullable: true
+        puntoVentaArca:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 9999
+        esPrincipal:
+          type: boolean
+          default: false
+
+    # ============================================================
+    # PRODUCTOS
+    # ============================================================
+    Producto:
+      type: object
+      required: [id, sucursalId, codigo, nombre, precioLista, precioCosto, stockActual, stockMinimo, unidad, tieneVariantes, activo]
+      properties:
+        id:
+          type: integer
+          format: int32
+        sucursalId:
+          type: integer
+          format: int32
+        codigo:
+          type: string
+          maxLength: 50
+          description: SKU / Código de barras (único por sucursal).
+        nombre:
+          type: string
+          maxLength: 200
+        descripcion:
+          type: string
+          nullable: true
+        imagenUrl:
+          type: string
+          format: uri
+          nullable: true
+        modelo3dUrl:
+          type: string
+          format: uri
+          nullable: true
+          description: URL a archivo .glb/.gltf para visualización 3D (Stitch).
+        videoReelUrl:
+          type: string
+          format: uri
+          nullable: true
+          description: URL a video vertical MP4 <30s (Reels/TikTok style).
+        precioLista:
+          type: number
+          format: decimal
+          description: Precio de venta al público (IVA incluido según régimen).
+        precioCosto:
+          type: number
+          format: decimal
+          description: Precio de costo (sin IVA).
+        stockActual:
+          type: integer
+          description: Stock en unidades enteras (o decimal si unidad != Unidad).
+        stockMinimo:
+          type: integer
+          default: 5
+        unidad:
+          $ref: '#/components/schemas/UnidadMedida'
+        tieneVariantes:
+          type: boolean
+          default: false
+        atributos:
+          type: object
+          additionalProperties: true
+          description: "JSONB - Atributos dinámicos (ej: {\"marca\": \"Nike\", \"genero\": \"Hombre\"})."
+        variantes:
+          type: array
+          items:
+            $ref: '#/components/schemas/Variante'
+        activo:
+          type: boolean
+          default: true
+        creado:
+          type: string
+          format: date-time
+        actualizado:
+          type: string
+          format: date-time
+          nullable: true
+
+    Variante:
+      type: object
+      required: [id, productoId, sku, nombre, atributos, precioExtra, stockActual, stockMinimo, activa]
+      properties:
+        id:
+          type: integer
+          format: int32
+        productoId:
+          type: integer
+          format: int32
+        sku:
+          type: string
+          maxLength: 50
+          description: "SKU único por sucursal (ej: PROD001-T42-ROJO)."
+        nombre:
+          type: string
+          maxLength: 100
+          description: 'Nombre legible (ej: "Talle 42 / Rojo").'
+        atributos:
+          type: object
+          additionalProperties:
+            type: string
+          description: 'Pares clave-valor (ej: {"talle": "42", "color": "rojo"}).'
+        precioExtra:
+          type: number
+          format: decimal
+          default: 0
+          description: Adicional sobre precio base del producto padre.
+        stockActual:
+          type: integer
+        stockMinimo:
+          type: integer
+          default: 3
+        activa:
+          type: boolean
+          default: true
+
+    ProductoCrearRequest:
+      type: object
+      required: [codigo, nombre, precioLista, precioCosto, unidad]
+      properties:
+        codigo:
+          type: string
+          minLength: 1
+          maxLength: 50
+        nombre:
+          type: string
+          minLength: 1
+          maxLength: 200
+        descripcion:
+          type: string
+          nullable: true
+        imagenUrl:
+          type: string
+          format: uri
+          nullable: true
+        modelo3dUrl:
+          type: string
+          format: uri
+          nullable: true
+        videoReelUrl:
+          type: string
+          format: uri
+          nullable: true
+        precioLista:
+          type: number
+          format: decimal
+          minimum: 0
+        precioCosto:
+          type: number
+          format: decimal
+          minimum: 0
+        stockActual:
+          type: integer
+          minimum: 0
+          default: 0
+        stockMinimo:
+          type: integer
+          minimum: 0
+          default: 5
+        unidad:
+          $ref: '#/components/schemas/UnidadMedida'
+        tieneVariantes:
+          type: boolean
+          default: false
+        atributos:
+          type: object
+          additionalProperties: true
+          nullable: true
+        variantes:
+          type: array
+          items:
+            $ref: '#/components/schemas/VarianteCrearRequest'
+          nullable: true
+
+    ProductoActualizarRequest:
+      type: object
+      properties:
+        codigo:
+          type: string
+          minLength: 1
+          maxLength: 50
+        nombre:
+          type: string
+          minLength: 1
+          maxLength: 200
+        descripcion:
+          type: string
+          nullable: true
+        imagenUrl:
+          type: string
+          format: uri
+          nullable: true
+        modelo3dUrl:
+          type: string
+          format: uri
+          nullable: true
+        videoReelUrl:
+          type: string
+          format: uri
+          nullable: true
+        precioLista:
+          type: number
+          format: decimal
+          minimum: 0
+        precioCosto:
+          type: number
+          format: decimal
+          minimum: 0
+        stockMinimo:
+          type: integer
+          minimum: 0
+        unidad:
+          $ref: '#/components/schemas/UnidadMedida'
+        tieneVariantes:
+          type: boolean
+        atributos:
+          type: object
+          additionalProperties: true
+          nullable: true
+        activo:
+          type: boolean
+
+    VarianteCrearRequest:
+      type: object
+      required: [sku, nombre, atributos]
+      properties:
+        sku:
+          type: string
+          minLength: 1
+          maxLength: 50
+        nombre:
+          type: string
+          minLength: 1
+          maxLength: 100
+        atributos:
+          type: object
+          additionalProperties:
+            type: string
+          minProperties: 1
+        precioExtra:
+          type: number
+          format: decimal
+          default: 0
+        stockActual:
+          type: integer
+          minimum: 0
+          default: 0
+        stockMinimo:
+          type: integer
+          minimum: 0
+          default: 3
+
+    AjusteStockRequest:
+      type: object
+      required: [productoId, cantidad, motivo]
+      properties:
+        productoId:
+          type: integer
+          format: int32
+        varianteId:
+          type: integer
+          format: int32
+          nullable: true
+        cantidad:
+          type: integer
+          description: Positivo = entrada, negativo = salida.
+        motivo:
+          type: string
+          minLength: 1
+          maxLength: 200
+          enum: [InventarioInicial, RecepcionCompra, DevolucionCliente, AjusteManual, Merma, TransferenciaEntrada, TransferenciaSalida]
+
+    # ============================================================
+    # VENTAS
+    # ============================================================
+    Venta:
+      type: object
+      required: [id, sucursalId, usuarioId, cajaId, fecha, subtotal, descuento, total, estado]
+      properties:
+        id:
+          type: integer
+          format: int32
+        sucursalId:
+          type: integer
+          format: int32
+        clienteId:
+          type: integer
+          format: int32
+          nullable: true
+        usuarioId:
+          type: integer
+          format: int32
+          description: Vendedor que realizó la venta.
+        cajaId:
+          type: integer
+          format: int32
+        fecha:
+          type: string
+          format: date-time
+        subtotal:
+          type: number
+          format: decimal
+        descuento:
+          type: number
+          format: decimal
+          default: 0
+        total:
+          type: number
+          format: decimal
+        estado:
+          $ref: '#/components/schemas/EstadoVenta'
+        observaciones:
+          type: string
+          nullable: true
+        detalles:
+          type: array
+          items:
+            $ref: '#/components/schemas/VentaDetalle'
+        pagos:
+          type: array
+          items:
+            $ref: '#/components/schemas/Pago'
+        facturaArca:
+          $ref: '#/components/schemas/FacturaArca'
+          nullable: true
+
+    VentaResumen:
+      type: object
+      description: Versión ligera para listados
+      required: [id, fecha, total, estado, clienteNombre, usuarioNombre]
+      properties:
+        id:
+          type: integer
+          format: int32
+        fecha:
+          type: string
+          format: date-time
+        total:
+          type: number
+          format: decimal
+        estado:
+          $ref: '#/components/schemas/EstadoVenta'
+        clienteNombre:
+          type: string
+          nullable: true
+        usuarioNombre:
+          type: string
+        cantidadItems:
+          type: integer
+        tieneFactura:
+          type: boolean
+
+    VentaDetalle:
+      type: object
+      required: [id, ventaId, productoId, cantidad, precioUnitario, subtotal]
+      properties:
+        id:
+          type: integer
+          format: int32
+        ventaId:
+          type: integer
+          format: int32
+        productoId:
+          type: integer
+          format: int32
+        varianteId:
+          type: integer
+          format: int32
+          nullable: true
+        cantidad:
+          type: integer
+          minimum: 1
+        precioUnitario:
+          type: number
+          format: decimal
+          description: Snapshot del precio al momento de la venta.
+        descuento:
+          type: number
+          format: decimal
+          default: 0
+        subtotal:
+          type: number
+          format: decimal
+
+    VentaCrearRequest:
+      type: object
+      required: [detalles, pagos]
+      properties:
+        clienteId:
+          type: integer
+          format: int32
+          nullable: true
+        detalles:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [productoId, cantidad, precioUnitario]
+            properties:
+              productoId:
+                type: integer
+                format: int32
+              varianteId:
+                type: integer
+                format: int32
+                nullable: true
+              cantidad:
+                type: integer
+                minimum: 1
+              precioUnitario:
+                type: number
+                format: decimal
+                minimum: 0
+              descuento:
+                type: number
+                format: decimal
+                minimum: 0
+                default: 0
+        pagos:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [medio, monto]
+            properties:
+              medio:
+                $ref: '#/components/schemas/MedioPago'
+              monto:
+                type: number
+                format: decimal
+                minimum: 0.01
+              referenciaExterna:
+                type: string
+                nullable: true
+                description: ID de pago MercadoPago, lote tarjeta, referencia transferencia, etc.
+              metadatos:
+                type: object
+                additionalProperties: true
+                nullable: true
+        observaciones:
+          type: string
+          nullable: true
+          maxLength: 500
+
+    VentaActualizarRequest:
+      type: object
+      properties:
+        clienteId:
+          type: integer
+          format: int32
+          nullable: true
+        observaciones:
+          type: string
+          nullable: true
+        estado:
+          $ref: '#/components/schemas/EstadoVenta'
+          description: Solo para cancelar/devolver (no para confirmar).
+
+    FacturarRequest:
+      type: object
+      required: [tipoComprobante]
+      properties:
+        tipoComprobante:
+          $ref: '#/components/schemas/ComprobanteTipo'
+          description: Tipo ARCA (ex AFIP) según condición IVA del cliente (1=A, 6=B, 11=C, etc.).
+
+    FacturaArca:
+      type: object
+      required: [id, ventaId, cae, vencimientoCae, puntoVenta, numeroComprobante, tipo, autorizada]
+      properties:
+        id:
+          type: integer
+          format: int32
+        ventaId:
+          type: integer
+          format: int32
+        cae:
+          type: integer
+          format: int64
+          description: Código de Autorización Electrónico (14 dígitos).
+        vencimientoCae:
+          type: string
+          format: date
+          description: Vencimiento del CAE (10 días corridos desde autorización).
+        puntoVenta:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 9999
+        numeroComprobante:
+          type: integer
+          format: int32
+          description: Número correlativo por punto de venta y tipo.
+        tipo:
+          $ref: '#/components/schemas/ComprobanteTipo'
+        xmlRequest:
+          type: string
+          nullable: true
+          description: XML enviado a ARCA (auditoría).
+        xmlResponse:
+          type: string
+          nullable: true
+          description: XML recibido de ARCA (auditoría).
+        pdfUrl:
+          type: string
+          format: uri
+          nullable: true
+          description: URL al PDF generado (S3/local storage).
+        autorizada:
+          type: string
+          format: date-time
+
+    # ============================================================
+    # CLIENTES
+    # ============================================================
+    Cliente:
+      type: object
+      required: [id, sucursalId, nombre, saldoCuentaCorriente, puntosFidelidad, activo, creado]
+      properties:
+        id:
+          type: integer
+          format: int32
+        sucursalId:
+          type: integer
+          format: int32
+        documento:
+          type: string
+          nullable: true
+          maxLength: 20
+          description: DNI/CUIT (sin guiones).
+        nombre:
+          type: string
+          maxLength: 150
+        email:
+          type: string
+          format: email
+          nullable: true
+        telefono:
+          type: string
+          nullable: true
+          maxLength: 50
+        direccion:
+          type: string
+          nullable: true
+          maxLength: 200
+        fechaNacimiento:
+          type: string
+          format: date
+          nullable: true
+        saldoCuentaCorriente:
+          type: number
+          format: decimal
+          description: Positivo = el cliente debe; Negativo = saldo a favor.
+        puntosFidelidad:
+          type: integer
+          default: 0
+          description: 1 punto por $100 en compras (configurable).
+        activo:
+          type: boolean
+          default: true
+        creado:
+          type: string
+          format: date-time
+        actualizado:
+          type: string
+          format: date-time
+          nullable: true
+
+    ClienteCrearRequest:
+      type: object
+      required: [nombre]
+      properties:
+        documento:
+          type: string
+          maxLength: 20
+          nullable: true
+          pattern: '^\d{7,11}$'
+          description: DNI (7-8 dígitos) o CUIT (11 dígitos) sin guiones.
+        nombre:
+          type: string
+          minLength: 1
+          maxLength: 150
+        email:
+          type: string
+          format: email
+          nullable: true
+        telefono:
+          type: string
+          maxLength: 50
+          nullable: true
+        direccion:
+          type: string
+          maxLength: 200
+          nullable: true
+        fechaNacimiento:
+          type: string
+          format: date
+          nullable: true
+
+    ClienteActualizarRequest:
+      type: object
+      properties:
+        documento:
+          type: string
+          maxLength: 20
+          nullable: true
+          pattern: '^\d{7,11}$'
+        nombre:
+          type: string
+          minLength: 1
+          maxLength: 150
+        email:
+          type: string
+          format: email
+          nullable: true
+        telefono:
+          type: string
+          maxLength: 50
+          nullable: true
+        direccion:
+          type: string
+          maxLength: 200
+          nullable: true
+        fechaNacimiento:
+          type: string
+          format: date
+          nullable: true
+        activo:
+          type: boolean
+
+    CuentaCorrienteMovimiento:
+      type: object
+      required: [id, clienteId, fecha, tipo, monto, saldoResultante]
+      properties:
+        id:
+          type: integer
+          format: int32
+        clienteId:
+          type: integer
+          format: int32
+        ventaId:
+          type: integer
+          format: int32
+          nullable: true
+          description: Si el movimiento proviene de una venta a cuenta.
+        pagoId:
+          type: integer
+          format: int32
+          nullable: true
+          description: Si el movimiento es un pago del cliente.
+        fecha:
+          type: string
+          format: date-time
+        tipo:
+          $ref: '#/components/schemas/TipoMovimientoCtaCte'
+        monto:
+          type: number
+          format: decimal
+        saldoResultante:
+          type: number
+          format: decimal
+        observaciones:
+          type: string
+          nullable: true
+
+    CtaCteMovimientoRequest:
+      type: object
+      required: [tipo, monto]
+      properties:
+        tipo:
+          $ref: '#/components/schemas/TipoMovimientoCtaCte'
+        monto:
+          type: number
+          format: decimal
+          minimum: 0.01
+        observaciones:
+          type: string
+          nullable: true
+          maxLength: 200
+
+    # ============================================================
+    # CAJA
+    # ============================================================
+    Caja:
+      type: object
+      required: [id, sucursalId, nombre, activa]
+      properties:
+        id:
+          type: integer
+          format: int32
+        sucursalId:
+          type: integer
+          format: int32
+        nombre:
+          type: string
+          maxLength: 50
+        activa:
+          type: boolean
+
+    CajaCrearRequest:
+      type: object
+      required: [nombre]
+      properties:
+        nombre:
+          type: string
+          minLength: 1
+          maxLength: 50
+
+    MovimientoCaja:
+      type: object
+      required: [id, cajaId, fecha, tipo, monto, saldoAnterior, saldoPosterior]
+      properties:
+        id:
+          type: integer
+          format: int32
+        cajaId:
+          type: integer
+          format: int32
+        ventaId:
+          type: integer
+          format: int32
+          nullable: true
+        arqueoId:
+          type: integer
+          format: int32
+          nullable: true
+        fecha:
+          type: string
+          format: date-time
+        tipo:
+          $ref: '#/components/schemas/TipoMovimientoCaja'
+        medioPago:
+          $ref: '#/components/schemas/MedioPago'
+          nullable: true
+        monto:
+          type: number
+          format: decimal
+        saldoAnterior:
+          type: number
+          format: decimal
+        saldoPosterior:
+          type: number
+          format: decimal
+        observaciones:
+          type: string
+          nullable: true
+
+    ArqueoCaja:
+      type: object
+      required: [id, cajaId, usuarioId, apertura, efectivoInicial, estado]
+      properties:
+        id:
+          type: integer
+          format: int32
+        cajaId:
+          type: integer
+          format: int32
+        usuarioId:
+          type: integer
+          format: int32
+        apertura:
+          type: string
+          format: date-time
+        cierre:
+          type: string
+          format: date-time
+          nullable: true
+        efectivoInicial:
+          type: number
+          format: decimal
+        efectivoFinal:
+          type: number
+          format: decimal
+          nullable: true
+        efectivoSistema:
+          type: number
+          format: decimal
+          nullable: true
+          description: Calculado automáticamente al cerrar (ventas efectivo + entradas - salidas).
+        diferencia:
+          type: number
+          format: decimal
+          nullable: true
+          description: efectivoFinal - efectivoSistema.
+        observaciones:
+          type: string
+          nullable: true
+        estado:
+          $ref: '#/components/schemas/EstadoArqueo'
+
+    ArqueoAbrirRequest:
+      type: object
+      required: [efectivoInicial]
+      properties:
+        efectivoInicial:
+          type: number
+          format: decimal
+          minimum: 0
+        observaciones:
+          type: string
+          nullable: true
+          maxLength: 200
+
+    ArqueoCerrarRequest:
+      type: object
+      required: [efectivoFinal]
+      properties:
+        efectivoFinal:
+          type: number
+          format: decimal
+          minimum: 0
+        observaciones:
+          type: string
+          nullable: true
+          maxLength: 500
+
+    MovimientoCajaRequest:
+      type: object
+      required: [tipo, monto]
+      properties:
+        tipo:
+          $ref: '#/components/schemas/TipoMovimientoCaja'
+        medioPago:
+          $ref: '#/components/schemas/MedioPago'
+          nullable: true
+        monto:
+          type: number
+          format: decimal
+          minimum: 0.01
+        observaciones:
+          type: string
+          nullable: true
+          maxLength: 200
+
+    # ============================================================
+    # COMPRAS / PROVEEDORES
+    # ============================================================
+    Proveedor:
+      type: object
+      required: [id, sucursalId, nombre, activo]
+      properties:
+        id:
+          type: integer
+          format: int32
+        sucursalId:
+          type: integer
+          format: int32
+        nombre:
+          type: string
+          maxLength: 150
+        cuit:
+          type: string
+          nullable: true
+          maxLength: 13
+          pattern: '^\d{2}-\d{8}-\d$'
+          description: CUIT con guiones (XX-XXXXXXXX-X).
+        email:
+          type: string
+          format: email
+          nullable: true
+        telefono:
+          type: string
+          nullable: true
+          maxLength: 50
+        direccion:
+          type: string
+          nullable: true
+          maxLength: 200
+        condicionIva:
+          type: string
+          nullable: true
+          enum: [ResponsableInscripto, Monotributo, Exento, ConsumidorFinal, NoCategorizado]
+        activo:
+          type: boolean
+          default: true
+        creado:
+          type: string
+          format: date-time
+
+    ProveedorCrearRequest:
+      type: object
+      required: [nombre]
+      properties:
+        nombre:
+          type: string
+          minLength: 1
+          maxLength: 150
+        cuit:
+          type: string
+          maxLength: 13
+          nullable: true
+          pattern: '^\d{2}-\d{8}-\d$'
+        email:
+          type: string
+          format: email
+          nullable: true
+        telefono:
+          type: string
+          maxLength: 50
+          nullable: true
+        direccion:
+          type: string
+          maxLength: 200
+          nullable: true
+        condicionIva:
+          type: string
+          nullable: true
+          enum: [ResponsableInscripto, Monotributo, Exento, ConsumidorFinal, NoCategorizado]
+
+    Compra:
+      type: object
+      required: [id, sucursalId, proveedorId, fecha, total, estado]
+      properties:
+        id:
+          type: integer
+          format: int32
+        sucursalId:
+          type: integer
+          format: int32
+        proveedorId:
+          type: integer
+          format: int32
+        fecha:
+          type: string
+          format: date-time
+        total:
+          type: number
+          format: decimal
+        estado:
+          $ref: '#/components/schemas/EstadoCompra'
+        observaciones:
+          type: string
+          nullable: true
+        detalles:
+          type: array
+          items:
+            $ref: '#/components/schemas/CompraDetalle'
+        facturaProveedor:
+          $ref: '#/components/schemas/FacturaProveedor'
+          nullable: true
+
+    CompraDetalle:
+      type: object
+      required: [id, compraId, productoId, cantidad, precioUnitario, subtotal]
+      properties:
+        id:
+          type: integer
+          format: int32
+        compraId:
+          type: integer
+          format: int32
+        productoId:
+          type: integer
+          format: int32
+        varianteId:
+          type: integer
+          format: int32
+          nullable: true
+        cantidad:
+          type: integer
+          minimum: 1
+        precioUnitario:
+          type: number
+          format: decimal
+        subtotal:
+          type: number
+          format: decimal
+
+    CompraCrearRequest:
+      type: object
+      required: [proveedorId, detalles]
+      properties:
+        proveedorId:
+          type: integer
+          format: int32
+        detalles:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [productoId, cantidad, precioUnitario]
+            properties:
+              productoId:
+                type: integer
+                format: int32
+              varianteId:
+                type: integer
+                format: int32
+                nullable: true
+              cantidad:
+                type: integer
+                minimum: 1
+              precioUnitario:
+                type: number
+                format: decimal
+                minimum: 0
+        observaciones:
+          type: string
+          nullable: true
+          maxLength: 500
+
+    CompraActualizarRequest:
+      type: object
+      properties:
+        proveedorId:
+          type: integer
+          format: int32
+        observaciones:
+          type: string
+          nullable: true
+        estado:
+          $ref: '#/components/schemas/EstadoCompra'
+
+    FacturaProveedor:
+      type: object
+      required: [id, compraId, tipoComprobante, puntoVenta, numeroComprobante, fecha, cae, vencimientoCae]
+      properties:
+        id:
+          type: integer
+          format: int32
+        compraId:
+          type: integer
+          format: int32
+        tipoComprobante:
+          $ref: '#/components/schemas/ComprobanteTipo'
+        puntoVenta:
+          type: integer
+          format: int32
+        numeroComprobante:
+          type: integer
+          format: int32
+        fecha:
+          type: string
+          format: date
+        cae:
+          type: integer
+          format: int64
+        vencimientoCae:
+          type: string
+          format: date
+        xmlRequest:
+          type: string
+          nullable: true
+        xmlResponse:
+          type: string
+          nullable: true
+        pdfUrl:
+          type: string
+          format: uri
+          nullable: true
+
+    RecepcionCompraRequest:
+      type: object
+      required: [detalles]
+      properties:
+        detalles:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [compraDetalleId, cantidadRecibida]
+            properties:
+              compraDetalleId:
+                type: integer
+                format: int32
+              cantidadRecibida:
+                type: integer
+                minimum: 1
+              observaciones:
+                type: string
+                nullable: true
+
+    FacturaProveedorRequest:
+      type: object
+      required: [tipoComprobante, puntoVenta, numeroComprobante, fecha, cae, vencimientoCae]
+      properties:
+        tipoComprobante:
+          $ref: '#/components/schemas/ComprobanteTipo'
+        puntoVenta:
+          type: integer
+          format: int32
+        numeroComprobante:
+          type: integer
+          format: int32
+        fecha:
+          type: string
+          format: date
+        cae:
+          type: integer
+          format: int64
+        vencimientoCae:
+          type: string
+          format: date
+        xmlRequest:
+          type: string
+          nullable: true
+        xmlResponse:
+          type: string
+          nullable: true
+
+    # ============================================================
+    # REPORTES
+    # ============================================================
+    ReporteVentasDiarias:
+      type: object
+      required: [fecha, totalVentas, cantidadVentas, ticketPromedio]
+      properties:
+        fecha:
+          type: string
+          format: date
+        totalVentas:
+          type: number
+          format: decimal
+        cantidadVentas:
+          type: integer
+        ticketPromedio:
+          type: number
+          format: decimal
+
+    ReporteTopProductos:
+      type: object
+      required: [productoId, productoNombre, cantidadVendida, totalVendido]
+      properties:
+        productoId:
+          type: integer
+          format: int32
+        productoNombre:
+          type: string
+        cantidadVendida:
+          type: integer
+        totalVendido:
+          type: number
+          format: decimal
+
+    ReporteStockBajo:
+      type: object
+      required: [productoId, codigo, nombre, stockActual, stockMinimo, unidad]
+      properties:
+        productoId:
+          type: integer
+          format: int32
+        codigo:
+          type: string
+        nombre:
+          type: string
+        stockActual:
+          type: integer
+        stockMinimo:
+          type: integer
+        unidad:
+          $ref: '#/components/schemas/UnidadMedida'
+        varianteId:
+          type: integer
+          format: int32
+          nullable: true
+        varianteNombre:
+          type: string
+          nullable: true
+
+    ReporteCaja:
+      type: object
+      required: [cajaId, cajaNombre, apertura, cierre, efectivoInicial, efectivoFinal, efectivoSistema, diferencia, totalVentas, totalEfectivo, totalOtrosMedios]
+      properties:
+        cajaId:
+          type: integer
+          format: int32
+        cajaNombre:
+          type: string
+        apertura:
+          type: string
+          format: date-time
+        cierre:
+          type: string
+          format: date-time
+          nullable: true
+        efectivoInicial:
+          type: number
+          format: decimal
+        efectivoFinal:
+          type: number
+          format: decimal
+          nullable: true
+        efectivoSistema:
+          type: number
+          format: decimal
+          nullable: true
+        diferencia:
+          type: number
+          format: decimal
+          nullable: true
+        totalVentas:
+          type: integer
+        totalEfectivo:
+          type: number
+          format: decimal
+        totalOtrosMedios:
+          type: number
+          format: decimal
+        desgloseMedios:
+          type: object
+          additionalProperties:
+            type: number
+            format: decimal
+
+    ReporteCtaCte:
+      type: object
+      required: [clienteId, clienteNombre, documento, saldoActual, movimientos]
+      properties:
+        clienteId:
+          type: integer
+          format: int32
+        clienteNombre:
+          type: string
+        documento:
+          type: string
+          nullable: true
+        saldoActual:
+          type: number
+          format: decimal
+        movimientos:
+          type: array
+          items:
+            $ref: '#/components/schemas/CuentaCorrienteMovimiento'
+
+    # ============================================================
+    # ARCA (ex AFIP)
+    # ============================================================
+    ArcaParametros:
+      type: object
+      required: [cuitEmisor, puntoVenta, certificadoBase64, claveCertificado, ambiente]
+      properties:
+        cuitEmisor:
+          type: string
+          pattern: '^\d{11}$'
+          description: CUIT de la empresa emisora (11 dígitos sin guiones).
+        puntoVenta:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 9999
+        certificadoBase64:
+          type: string
+          description: Certificado X.509 en Base64 (pfx convertido).
+        claveCertificado:
+          type: string
+          format: password
+          description: Contraseña del certificado (nunca se loguea).
+        ambiente:
+          type: string
+          enum: [homologacion, produccion]
+          default: homologacion
+
+    ArcaParametrosActualizarRequest:
+      type: object
+      properties:
+        puntoVenta:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 9999
+        certificadoBase64:
+          type: string
+        claveCertificado:
+          type: string
+          format: password
+        ambiente:
+          type: string
+          enum: [homologacion, produccion]
+
+    ArcaComprobanteRequest:
+      type: object
+      required: [tipoComprobante, puntoVenta, concepto, tipoDoc, nroDoc, condicionIvaReceptor, importeTotal, importeNeto, importeIva, fechaCbte]
+      properties:
+        tipoComprobante:
+          $ref: '#/components/schemas/ComprobanteTipo'
+        puntoVenta:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 9999
+        concepto:
+          type: integer
+          enum: [1, 2, 3]
+          description: 1=Productos, 2=Servicios, 3=Productos y Servicios.
+        tipoDoc:
+          $ref: '#/components/schemas/TipoDocumentoArca'
+        nroDoc:
+          type: string
+          pattern: '^\d{8,11}$'
+        condicionIvaReceptor:
+          type: integer
+          enum: [1, 2, 3, 4, 5, 6]
+          description: 1=RI, 2=Monotributo, 3=Exento, 4=CF, 5=No Categorizado, 6=Proveedor del Exterior.
+        importeTotal:
+          type: number
+          format: decimal
+        importeNeto:
+          type: number
+          format: decimal
+        importeIva:
+          type: number
+          format: decimal
+        importeTrib:
+          type: number
+          format: decimal
+          default: 0
+        importeOpEx:
+          type: number
+          format: decimal
+          default: 0
+        fechaCbte:
+          type: string
+          format: date
+          description: YYYYMMDD
+        cbteDesde:
+          type: integer
+          format: int32
+        cbteHasta:
+          type: integer
+          format: int32
+        monedaId:
+          type: string
+          default: "PES"
+          enum: [PES, DOL]
+        monedaCotiz:
+          type: number
+          format: decimal
+          default: 1
+
+    ArcaComprobanteResponse:
+      type: object
+      required: [cae, vencimientoCae, numeroComprobante, resultado]
+      properties:
+        cae:
+          type: integer
+          format: int64
+        vencimientoCae:
+          type: string
+          format: date
+        numeroComprobante:
+          type: integer
+          format: int32
+        resultado:
+          type: string
+          enum: [A, R, O]
+          description: A=Aprobado, R=Rechazado, O=Observado.
+        errores:
+          type: array
+          items:
+            type: object
+            properties:
+              code:
+                type: integer
+              msg:
+                type: string
+          nullable: true
+        xmlRequest:
+          type: string
+        xmlResponse:
+          type: string
+
+    ArcaConsultaCaeRequest:
+      type: object
+      required: [tipoComprobante, puntoVenta, numeroComprobante]
+      properties:
+        tipoComprobante:
+          $ref: '#/components/schemas/ComprobanteTipo'
+        puntoVenta:
+          type: integer
+          format: int32
+        numeroComprobante:
+          type: integer
+          format: int32
+
+    ArcaUltimoAutorizadoResponse:
+      type: object
+      required: [tipoComprobante, puntoVenta, numero]
+      properties:
+        tipoComprobante:
+          $ref: '#/components/schemas/ComprobanteTipo'
+        puntoVenta:
+          type: integer
+          format: int32
+        numero:
+          type: integer
+          format: int32
+
+    ArcaPadronResponse:
+      type: object
+      required: [cuit, denominacion, condicionIva, direccion]
+      properties:
+        cuit:
+          type: string
+        denominacion:
+          type: string
+        condicionIva:
+          type: string
+        direccion:
+          type: string
+        actividadPrincipal:
+          type: string
+          nullable: true
+
+    # ============================================================
+    # PAGOS
+    # ============================================================
+    MercadoPagoPreferenciaRequest:
+      type: object
+      required: [ventaId, monto, descripcion]
+      properties:
+        ventaId:
+          type: integer
+          format: int32
+        monto:
+          type: number
+          format: decimal
+          minimum: 0.01
+        descripcion:
+          type: string
+          maxLength: 200
+        externalReference:
+          type: string
+          nullable: true
+          description: ID interno para reconciliación.
+        payerEmail:
+          type: string
+          format: email
+          nullable: true
+        backUrls:
+          type: object
+          properties:
+            success:
+              type: string
+              format: uri
+            failure:
+              type: string
+              format: uri
+            pending:
+              type: string
+              format: uri
+          nullable: true
+        notificationUrl:
+          type: string
+          format: uri
+          nullable: true
+          description: Webhook URL (configurada en MP).
+
+    MercadoPagoPreferenciaResponse:
+      type: object
+      required: [id, initPoint, sandboxInitPoint]
+      properties:
+        id:
+          type: string
+          description: Preference ID de MercadoPago.
+        initPoint:
+          type: string
+          format: uri
+          description: URL de pago producción.
+        sandboxInitPoint:
+          type: string
+          format: uri
+          description: URL de pago sandbox.
+
+    QRCodeResponse:
+      type: object
+      required: [qrData, qrImageBase64, expiracion]
+      properties:
+        qrData:
+          type: string
+          description: String EMVCo/CRC16 para generar QR (MercadoPago/Toque/Transferencia).
+        qrImageBase64:
+          type: string
+          description: PNG Base64 del QR listo para mostrar/imprimir.
+        expiracion:
+          type: string
+          format: date-time
+          description: Cuándo expira el QR (típico 10-15 min).
+
+    PagoWebhookRequest:
+      type: object
+      description: |
+        Payload genérico de webhook (MercadoPago, Toque, banco).
+        El campo `provider` identifica el proveedor.
+      required: [provider, eventType, data]
+      properties:
+        provider:
+          type: string
+          enum: [MercadoPago, Toque, Transferencia, Tarjeta]
+        eventType:
+          type: string
+          example: "payment.updated"
+        data:
+          type: object
+          description: Payload específico del proveedor.
+        signature:
+          type: string
+          nullable: true
+          description: Firma HMAC para validar origen.
+
+    PagoReconciliacionItem:
+      type: object
+      required: [fecha, medioPago, montoSistema, montoProveedor, estado]
+      properties:
+        fecha:
+          type: string
+          format: date
+        medioPago:
+          $ref: '#/components/schemas/MedioPago'
+        montoSistema:
+          type: number
+          format: decimal
+        montoProveedor:
+          type: number
+          format: decimal
+        diferencia:
+          type: number
+          format: decimal
+        estado:
+          type: string
+          enum: [Conciliado, Diferencia, PendienteRevision]
+        referenciaSistema:
+          type: string
+          nullable: true
+        referenciaProveedor:
+          type: string
+          nullable: true
+
+  parameters:
+    Page:
+      name: page
+      in: query
+      description: Número de página (1-based)
+      required: false
+      schema:
+        type: integer
+        format: int32
+        minimum: 1
+        default: 1
+    PageSize:
+      name: pageSize
+      in: query
+      description: Items por página (máx 100)
+      required: false
+      schema:
+        type: integer
+        format: int32
+        minimum: 1
+        maximum: 100
+        default: 20
+    IdPath:
+      name: id
+      in: path
+      description: ID del recurso
+      required: true
+      schema:
+        type: integer
+        format: int32
+        minimum: 1
+    DesdeFecha:
+      name: desde
+      in: query
+      description: Fecha desde (inclusive) - formato YYYY-MM-DD
+      required: false
+      schema:
+        type: string
+        format: date
+    HastaFecha:
+      name: hasta
+      in: query
+      description: Fecha hasta (inclusive) - formato YYYY-MM-DD
+      required: false
+      schema:
+        type: string
+        format: date
+
+  responses:
+    BadRequest:
+      description: Validación fallida (400)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    Unauthorized:
+      description: Token inválido, expirado o 2FA requerido (401)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+      headers:
+        WWW-Authenticate:
+          schema:
+            type: string
+          example: 'Bearer realm="api", error="invalid_token", error_description="Token expired"'
+    Forbidden:
+      description: Sin permisos (rol/claim insuficiente) (403)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    NotFound:
+      description: Recurso no encontrado (404)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    Conflict:
+      description: "Conflicto de estado (ej: stock insuficiente, ya facturado) (409)"
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    TooManyRequests:
+      description: "Rate limit excedido (429)"
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+          description: "Segundos hasta poder reintentar."
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    InternalServerError:
+      description: "Error interno del servidor (500)"
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    BadGateway:
+      description: "Error upstream (ej: AFIP, MercadoPago) (502)"
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    ServiceUnavailable:
+      description: "Servicio no disponible temporalmente (503)"
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+
+paths:
+  # ============================================================
+  # AUTH
+  # ============================================================
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Iniciar sesión y obtener tokens
+      operationId: Auth_Login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Login exitoso - tokens emitidos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Renovar access token usando refresh token
+      operationId: Auth_Refresh
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+      responses:
+        '200':
+          description: Nuevo access token emitido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Cerrar sesión (revocar refresh token)
+      operationId: Auth_Logout
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LogoutRequest'
+      responses:
+        '204':
+          description: Token revocado
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/2fa/setup:
+    post:
+      tags: [Auth]
+      summary: Iniciar configuración de 2FA/TOTP (devuelve QR + secret)
+      operationId: Auth_2faSetup
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Setup TOTP generado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TotpSetup'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/2fa/verify:
+    post:
+      tags: [Auth]
+      summary: Verificar código TOTP y activar 2FA
+      operationId: Auth_2faVerify
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VerifyTotpRequest'
+      responses:
+        '200':
+          description: 2FA activado correctamente
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Obtener perfil del usuario autenticado
+      operationId: Auth_Me
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Perfil del usuario
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Usuario'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/change-password:
+    post:
+      tags: [Auth]
+      summary: Cambiar contraseña del usuario autenticado
+      operationId: Auth_ChangePassword
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+      responses:
+        '204':
+          description: Contraseña cambiada
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # ============================================================
+  # USUARIOS (Admin/SuperAdmin)
+  # ============================================================
+  /usuarios:
+    get:
+      tags: [Usuarios]
+      summary: Listar usuarios (paginado, filtros)
+      operationId: Usuarios_List
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: q
+          in: query
+          schema:
+            type: string
+          description: Búsqueda por email/nombre
+        - name: rol
+          in: query
+          schema:
+            $ref: '#/components/schemas/RolTipo'
+        - name: activo
+          in: query
+          schema:
+            type: boolean
+        - name: sucursalId
+          in: query
+          schema:
+            type: integer
+            format: int32
+      responses:
+        '200':
+          description: Lista paginada de usuarios
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PagedResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Usuario'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+    post:
+      tags: [Usuarios]
+      summary: Crear usuario
+      operationId: Usuarios_Create
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UsuarioCrearRequest'
+      responses:
+        '201':
+          description: Usuario creado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Usuario'
+          headers:
+            Location:
+              schema:
+                type: string
+                format: uri
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /usuarios/{id}:
+    get:
+      tags: [Usuarios]
+      summary: Obtener usuario por ID
+      operationId: Usuarios_Get
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Usuario'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    put:
+      tags: [Usuarios]
+      summary: Actualizar usuario completo
+      operationId: Usuarios_Update
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UsuarioActualizarRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Usuario'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    patch:
+      tags: [Usuarios]
+      summary: Actualizar usuario parcial
+      operationId: Usuarios_Patch
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UsuarioActualizarRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Usuario'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    delete:
+      tags: [Usuarios]
+      summary: Desactivar usuario (soft delete)
+      operationId: Usuarios_Delete
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '204':
+          description: Usuario desactivado
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ============================================================
+  # SUCURSALES (Admin/SuperAdmin)
+  # ============================================================
+  /sucursales:
+    get:
+      tags: [Sucursales]
+      summary: Listar sucursales
+      operationId: Sucursales_List
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: activa
+          in: query
+          schema:
+            type: boolean
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PagedResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Sucursal'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+    post:
+      tags: [Sucursales]
+      summary: Crear sucursal
+      operationId: Sucursales_Create
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SucursalCrearRequest'
+      responses:
+        '201':
+          description: Sucursal creada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Sucursal'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /sucursales/{id}:
+    get:
+      tags: [Sucursales]
+      summary: Obtener sucursal por ID
+      operationId: Sucursales_Get
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Sucursal'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    put:
+      tags: [Sucursales]
+      summary: Actualizar sucursal
+      operationId: Sucursales_Update
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SucursalCrearRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Sucursal'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    delete:
+      tags: [Sucursales]
+      summary: Desactivar sucursal
+      operationId: Sucursales_Delete
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '204':
+          description: Sucursal desactivada
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ============================================================
+  # PRODUCTOS
+  # ============================================================
+  /productos:
+    get:
+      tags: [Productos]
+      summary: Listar productos (paginado, filtros, búsqueda)
+      operationId: Productos_List
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: q
+          in: query
+          schema:
+            type: string
+          description: Búsqueda por nombre, código, SKU, código de barras
+        - name: activo
+          in: query
+          schema:
+            type: boolean
+        - name: stockBajo
+          in: query
+          schema:
+            type: boolean
+          description: Solo productos con stock <= stockMinimo
+        - name: tieneVariantes
+          in: query
+          schema:
+            type: boolean
+        - name: unidad
+          in: query
+          schema:
+            $ref: '#/components/schemas/UnidadMedida'
+      responses:
+        '200':
+          description: Lista paginada de productos
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PagedResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Producto'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+    post:
+      tags: [Productos]
+      summary: Crear producto
+      operationId: Productos_Create
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductoCrearRequest'
+      responses:
+        '201':
+          description: Producto creado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Producto'
+          headers:
+            Location:
+              schema:
+                type: string
+                format: uri
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /productos/buscar:
+    get:
+      tags: [Productos]
+      summary: Búsqueda rápida para POS (autocomplete, sin paginar, máx 20)
+      operationId: Productos_BuscarRapido
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+          description: Término de búsqueda (nombre, código, SKU, barras)
+        - name: limite
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+      responses:
+        '200':
+          description: Resultados de búsqueda (array plano)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Producto'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /productos/{id}:
+    get:
+      tags: [Productos]
+      summary: Obtener producto por ID (con variantes)
+      operationId: Productos_Get
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Producto'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    put:
+      tags: [Productos]
+      summary: Actualizar producto completo
+      operationId: Productos_Update
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductoActualizarRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Producto'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+    patch:
+      tags: [Productos]
+      summary: Actualizar producto parcial
+      operationId: Productos_Patch
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductoActualizarRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Producto'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    delete:
+      tags: [Productos]
+      summary: Desactivar producto (soft delete)
+      operationId: Productos_Delete
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '204':
+          description: Producto desactivado
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /productos/{id}/variantes:
+    get:
+      tags: [Productos]
+      summary: Listar variantes de un producto
+      operationId: Productos_ListVariantes
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Variante'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    post:
+      tags: [Productos]
+      summary: Agregar variante a producto
+      operationId: Productos_AddVariante
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VarianteCrearRequest'
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Variante'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /productos/{id}/variantes/{varianteId}:
+    put:
+      tags: [Productos]
+      summary: Actualizar variante
+      operationId: Productos_UpdateVariante
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+        - name: varianteId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int32
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VarianteCrearRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Variante'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    delete:
+      tags: [Productos]
+      summary: Desactivar variante
+      operationId: Productos_DeleteVariante
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+        - name: varianteId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int32
+      responses:
+        '204':
+          description: Variante desactivada
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /productos/ajuste-stock:
+    post:
+      tags: [Productos]
+      summary: Ajuste de stock manual (entrada/salida)
+      operationId: Productos_AjusteStock
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AjusteStockRequest'
+      responses:
+        '200':
+          description: Stock ajustado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Producto'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Stock insuficiente para salida
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+
+  # ============================================================
+  # VENTAS
+  # ============================================================
+  /ventas:
+    get:
+      tags: [Ventas]
+      summary: Listar ventas (paginado, filtros)
+      operationId: Ventas_List
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/DesdeFecha'
+        - $ref: '#/components/parameters/HastaFecha'
+        - name: clienteId
+          in: query
+          schema:
+            type: integer
+            format: int32
+        - name: estado
+          in: query
+          schema:
+            $ref: '#/components/schemas/EstadoVenta'
+        - name: usuarioId
+          in: query
+          schema:
+            type: integer
+            format: int32
+        - name: cajaId
+          in: query
+          schema:
+            type: integer
+            format: int32
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PagedResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/VentaResumen'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+    post:
+      tags: [Ventas]
+      summary: Registrar venta (POS) - atomic stock decrement + pagos
+      operationId: Ventas_Create
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VentaCrearRequest'
+      responses:
+        '201':
+          description: Venta registrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Venta'
+          headers:
+            Location:
+              schema:
+                type: string
+                format: uri
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Stock insuficiente para algún item
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+
+  /ventas/{id}:
+    get:
+      tags: [Ventas]
+      summary: Obtener venta por ID (con detalles, pagos, factura)
+      operationId: Ventas_Get
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Venta'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    put:
+      tags: [Ventas]
+      summary: Actualizar venta (solo observaciones, cliente, estado cancelada/devuelta)
+      operationId: Ventas_Update
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VentaActualizarRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Venta'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /ventas/{id}/facturar:
+    post:
+      tags: [Ventas]
+      summary: Emitir factura AFIP (WSFEv1) para una venta
+      operationId: Ventas_Facturar
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FacturarRequest'
+      responses:
+        '200':
+          description: Factura autorizada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FacturaAfip'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Venta ya facturada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /ventas/{id}/anular:
+    post:
+      tags: [Ventas]
+      summary: Anular factura AFIP (emitir nota de crédito)
+      operationId: Ventas_AnularFactura
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tipoNotaCredito, motivo]
+              properties:
+                tipoNotaCredito:
+                  type: integer
+                  enum: [3, 8, 13]
+                  description: 3=NC A, 8=NC B, 13=NC C
+                motivo:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+      responses:
+        '200':
+          description: Nota de crédito emitida
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FacturaAfip'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Venta no facturada o ya anulada
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  # ============================================================
+  # CLIENTES
+  # ============================================================
+  /clientes:
+    get:
+      tags: [Clientes]
+      summary: Listar clientes (paginado, filtros)
+      operationId: Clientes_List
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: q
+          in: query
+          schema:
+            type: string
+          description: Búsqueda por nombre, documento, email, teléfono
+        - name: activo
+          in: query
+          schema:
+            type: boolean
+        - name: conSaldo
+          in: query
+          schema:
+            type: boolean
+          description: Solo clientes con saldo en cuenta corriente != 0
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PagedResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Cliente'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+    post:
+      tags: [Clientes]
+      summary: Crear cliente
+      operationId: Clientes_Create
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClienteCrearRequest'
+      responses:
+        '201':
+          description: Cliente creado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cliente'
+          headers:
+            Location:
+              schema:
+                type: string
+                format: uri
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /clientes/buscar:
+    get:
+      tags: [Clientes]
+      summary: Búsqueda rápida para POS (autocomplete, máx 20)
+      operationId: Clientes_BuscarRapido
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - name: limite
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Cliente'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /clientes/{id}:
+    get:
+      tags: [Clientes]
+      summary: Obtener cliente por ID
+      operationId: Clientes_Get
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cliente'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    put:
+      tags: [Clientes]
+      summary: Actualizar cliente completo
+      operationId: Clientes_Update
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClienteActualizarRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cliente'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    patch:
+      tags: [Clientes]
+      summary: Actualizar cliente parcial
+      operationId: Clientes_Patch
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClienteActualizarRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cliente'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    delete:
+      tags: [Clientes]
+      summary: Desactivar cliente (soft delete)
+      operationId: Clientes_Delete
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '204':
+          description: Cliente desactivado
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /clientes/{id}/cta-cte:
+    get:
+      tags: [Clientes]
+      summary: Ver movimientos de cuenta corriente del cliente
+      operationId: Clientes_GetCtaCte
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/DesdeFecha'
+        - $ref: '#/components/parameters/HastaFecha'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PagedResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/CuentaCorrienteMovimiento'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    post:
+      tags: [Clientes]
+      summary: Registrar movimiento manual en cuenta corriente (pago/ajuste)
+      operationId: Clientes_AddCtaCteMovimiento
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CtaCteMovimientoRequest'
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CuentaCorrienteMovimiento'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /clientes/{id}/fidelidad:
+    get:
+      tags: [Clientes]
+      summary: Ver puntos de fidelidad y historial
+      operationId: Clientes_GetFidelidad
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  puntosActuales:
+                    type: integer
+                  historial:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        fecha:
+                          type: string
+                          format: date-time
+                        tipo:
+                          type: string
+                          enum: [Ganado, Canjeado, Vencido, Ajuste]
+                        puntos:
+                          type: integer
+                        descripcion:
+                          type: string
+                        ventaId:
+                          type: integer
+                          format: int32
+                          nullable: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ============================================================
+  # CAJA
+  # ============================================================
+  /cajas:
+    get:
+      tags: [Caja]
+      summary: Listar cajas de la sucursal
+      operationId: Cajas_List
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: activa
+          in: query
+          schema:
+            type: boolean
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PagedResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Caja'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+    post:
+      tags: [Caja]
+      summary: Crear caja
+      operationId: Cajas_Create
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CajaCrearRequest'
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Caja'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /cajas/{id}:
+    get:
+      tags: [Caja]
+      summary: Obtener caja por ID
+      operationId: Cajas_Get
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Caja'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    put:
+      tags: [Caja]
+      summary: Actualizar caja
+      operationId: Cajas_Update
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CajaCrearRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Caja'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    delete:
+      tags: [Caja]
+      summary: Desactivar caja
+      operationId: Cajas_Delete
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '204':
+          description: Caja desactivada
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /cajas/{id}/arqueo:
+    get:
+      tags: [Caja]
+      summary: Ver arqueo actual o historial
+      operationId: Caja_GetArqueo
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+        - name: estado
+          in: query
+          schema:
+            $ref: '#/components/schemas/EstadoArqueo'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PagedResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/ArqueoCaja'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    post:
+      tags: [Caja]
+      summary: Abrir arqueo (iniciar turno de caja)
+      operationId: Caja_AbrirArqueo
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ArqueoAbrirRequest'
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArqueoCaja'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Ya hay un arqueo abierto en esta caja
+
+    put:
+      tags: [Caja]
+      summary: Cerrar arqueo (fin de turno)
+      operationId: Caja_CerrarArqueo
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ArqueoCerrarRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArqueoCaja'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: No hay arqueo abierto para cerrar
+
+  /cajas/{id}/movimientos:
+    get:
+      tags: [Caja]
+      summary: Listar movimientos de caja (paginado, filtros)
+      operationId: Caja_ListMovimientos
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/DesdeFecha'
+        - $ref: '#/components/parameters/HastaFecha'
+        - name: tipo
+          in: query
+          schema:
+            $ref: '#/components/schemas/TipoMovimientoCaja'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PagedResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/MovimientoCaja'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    post:
+      tags: [Caja]
+      summary: Registrar movimiento manual (entrada/salida/ajuste)
+      operationId: Caja_AddMovimiento
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MovimientoCajaRequest'
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MovimientoCaja'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ============================================================
+  # COMPRAS / PROVEEDORES
+  # ============================================================
+  /proveedores:
+    get:
+      tags: [Compras]
+      summary: Listar proveedores
+      operationId: Proveedores_List
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: q
+          in: query
+          schema:
+            type: string
+        - name: activo
+          in: query
+          schema:
+            type: boolean
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PagedResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Proveedor'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+    post:
+      tags: [Compras]
+      summary: Crear proveedor
+      operationId: Proveedores_Create
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProveedorCrearRequest'
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Proveedor'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /proveedores/{id}:
+    get:
+      tags: [Compras]
+      summary: Obtener proveedor por ID
+      operationId: Proveedores_Get
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Proveedor'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    put:
+      tags: [Compras]
+      summary: Actualizar proveedor
+      operationId: Proveedores_Update
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProveedorCrearRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Proveedor'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    delete:
+      tags: [Compras]
+      summary: Desactivar proveedor
+      operationId: Proveedores_Delete
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '204':
+          description: Proveedor desactivado
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /compras:
+    get:
+      tags: [Compras]
+      summary: Listar órdenes de compra
+      operationId: Compras_List
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/DesdeFecha'
+        - $ref: '#/components/parameters/HastaFecha'
+        - name: proveedorId
+          in: query
+          schema:
+            type: integer
+            format: int32
+        - name: estado
+          in: query
+          schema:
+            $ref: '#/components/schemas/EstadoCompra'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PagedResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Compra'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+    post:
+      tags: [Compras]
+      summary: Crear orden de compra
+      operationId: Compras_Create
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompraCrearRequest'
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Compra'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /compras/{id}:
+    get:
+      tags: [Compras]
+      summary: Obtener orden de compra por ID
+      operationId: Compras_Get
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Compra'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    put:
+      tags: [Compras]
+      summary: Actualizar orden de compra
+      operationId: Compras_Update
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompraActualizarRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Compra'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /compras/{id}/recepcion:
+    post:
+      tags: [Compras]
+      summary: Recepcionar mercadería (actualiza stock)
+      operationId: Compras_Recepcionar
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecepcionCompraRequest'
+      responses:
+        '200':
+          description: Mercadería recibida, stock actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Compra'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Compra no está en estado Pendiente
+
+  /compras/{id}/factura-proveedor:
+    post:
+      tags: [Compras]
+      summary: Registrar factura de proveedor (AFIP)
+      operationId: Compras_RegistrarFacturaProveedor
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FacturaProveedorRequest'
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FacturaProveedor'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Compra ya facturada
+
+  # ============================================================
+  # REPORTES
+  # ============================================================
+  /reportes/ventas-diarias:
+    get:
+      tags: [Reportes]
+      summary: Reporte de ventas por día (rango de fechas)
+      operationId: Reportes_VentasDiarias
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/DesdeFecha'
+        - $ref: '#/components/parameters/HastaFecha'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ReporteVentasDiarias'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /reportes/top-productos:
+    get:
+      tags: [Reportes]
+      summary: Top productos vendidos (rango de fechas)
+      operationId: Reportes_TopProductos
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/DesdeFecha'
+        - $ref: '#/components/parameters/HastaFecha'
+        - name: limite
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 10
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ReporteTopProductos'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /reportes/stock-bajo:
+    get:
+      tags: [Reportes]
+      summary: Productos con stock <= mínimo
+      operationId: Reportes_StockBajo
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ReporteStockBajo'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /reportes/caja:
+    get:
+      tags: [Reportes]
+      summary: Reporte de caja (arqueo + desglose por medio de pago)
+      operationId: Reportes_Caja
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: cajaId
+          in: query
+          required: true
+          schema:
+            type: integer
+            format: int32
+        - $ref: '#/components/parameters/DesdeFecha'
+        - $ref: '#/components/parameters/HastaFecha'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReporteCaja'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /reportes/cta-cte:
+    get:
+      tags: [Reportes]
+      summary: Reporte de cuenta corriente (clientes con saldo)
+      operationId: Reportes_CtaCte
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/DesdeFecha'
+        - $ref: '#/components/parameters/HastaFecha'
+        - name: soloConSaldo
+          in: query
+          schema:
+            type: boolean
+            default: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ReporteCtaCte'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # ============================================================
+  # ARCA
+  # ============================================================
+  /arca/parametros:
+    get:
+      tags: [ARCA]
+      summary: Obtener parámetros ARCA configurados (sin clave certificado)
+      operationId: Arca_GetParametros
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArcaParametros'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: No configurado
+
+    put:
+      tags: [ARCA]
+      summary: Configurar/actualizar parámetros ARCA (requiere 2FA)
+      operationId: Arca_SetParametros
+      security:
+        - BearerAuth: [TotpChallenge]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ArcaParametrosActualizarRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArcaParametros'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /arca/facturar:
+    post:
+      tags: [ARCA]
+      summary: Emitir comprobante ARCA (WSFEv1) - uso directo (sin venta previa)
+      operationId: Arca_Facturar
+      security:
+        - BearerAuth: [TotpChallenge]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ArcaComprobanteRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArcaComprobanteResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /arca/consultar-cae:
+    post:
+      tags: [ARCA]
+      summary: Consultar CAE de un comprobante ya emitido
+      operationId: Arca_ConsultarCae
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ArcaConsultaCaeRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArcaComprobanteResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /arca/ultimo-autorizado:
+    get:
+      tags: [ARCA]
+      summary: Obtener último número autorizado por tipo y punto de venta
+      operationId: Arca_UltimoAutorizado
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: tipoComprobante
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/ComprobanteTipo'
+        - name: puntoVenta
+          in: query
+          required: true
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            maximum: 9999
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArcaUltimoAutorizadoResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /arca/padron/{cuit}:
+    get:
+      tags: [ARCA]
+      summary: Consultar padrón ARCA (WS_SR_Padron) por CUIT
+      operationId: Arca_Padron
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: cuit
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^\d{11}$'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArcaPadronResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: CUIT no encontrado en padrón
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /arca/tipos-comprobante:
+    get:
+      tags: [ARCA]
+      summary: Listar tipos de comprobante disponibles
+      operationId: Arca_TiposComprobante
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: integer
+                    nombre:
+                      type: string
+                    letra:
+                      type: string
+
+  # ============================================================
+  # PAGOS
+  # ============================================================
+  /pagos/mercadopago/preferencia:
+    post:
+      tags: [Pagos]
+      summary: Crear preferencia de pago MercadoPago (Checkout Pro / QR)
+      operationId: Pagos_CrearPreferenciaMP
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MercadoPagoPreferenciaRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MercadoPagoPreferenciaResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /pagos/qr:
+    post:
+      tags: [Pagos]
+      summary: Generar QR de pago (MercadoPago/Toque/Transferencia)
+      operationId: Pagos_GenerarQR
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ventaId, monto, proveedor]
+              properties:
+                ventaId:
+                  type: integer
+                  format: int32
+                monto:
+                  type: number
+                  format: decimal
+                  minimum: 0.01
+                proveedor:
+                  type: string
+                  enum: [MercadoPago, Toque, Transferencia]
+                descripcion:
+                  type: string
+                  maxLength: 100
+                expiracionMinutos:
+                  type: integer
+                  minimum: 1
+                  maximum: 60
+                  default: 15
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QRCodeResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /pagos/webhook:
+    post:
+      tags: [Pagos]
+      summary: Webhook genérico para notificaciones de pago (MP, Toque, bancos)
+      operationId: Pagos_Webhook
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PagoWebhookRequest'
+      responses:
+        '200':
+          description: Webhook procesado
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          description: Firma inválida
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+
+  /pagos/reconciliacion:
+    get:
+      tags: [Pagos]
+      summary: Reporte de reconciliación de pagos (sistema vs proveedor)
+      operationId: Pagos_Reconciliacion
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/DesdeFecha'
+        - $ref: '#/components/parameters/HastaFecha'
+        - name: medioPago
+          in: query
+          schema:
+            $ref: '#/components/schemas/MedioPago'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PagoReconciliacionItem'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /pagos/{ventaId}/estado:
+    get:
+      tags: [Pagos]
+      summary: Consultar estado de pagos de una venta
+      operationId: Pagos_EstadoVenta
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: ventaId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int32
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ventaId:
+                    type: integer
+                    format: int32
+                  totalVenta:
+                    type: number
+                    format: decimal
+                  totalPagado:
+                    type: number
+                    format: decimal
+                  saldoPendiente:
+                    type: number
+                    format: decimal
+                  pagos:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Pago'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'

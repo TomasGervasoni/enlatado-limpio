@@ -1,0 +1,164 @@
+# .dockerignore — Qué NO copiar al contexto de build de Docker
+# Reduce tamaño del contexto, acelera build, evita filtrar secretos
+
+# =============================================================================
+# Control de versiones y CI/CD
+# =============================================================================
+.git
+.gitignore
+.github/
+.gitlab/
+.gitmodules
+
+# =============================================================================
+# Archivos de configuración local / secretos (NUNCA en imagen)
+# =============================================================================
+.env
+.env.*
+.env.local
+.env.*.local
+*.pem
+*.pfx
+*.key
+*.crt
+secrets/
+.secrets/
+**/secrets/**/*
+**/*.secret
+**/*.password
+
+# =============================================================================
+# IDE / Editor / OS
+# =============================================================================
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# =============================================================================
+# Documentación y specs (no necesarios para runtime)
+# =============================================================================
+docs/
+spec/
+*.md
+!Dockerfile
+!docker-compose*.yml
+!.dockerignore
+README*
+CHANGELOG*
+LICENSE*
+
+# =============================================================================
+# Scripts y utilidades de desarrollo
+# =============================================================================
+scripts/
+*.sh
+!docker-entrypoint.sh
+*.ps1
+*.bat
+*.cmd
+Makefile
+justfile
+Taskfile.*
+
+# =============================================================================
+# Build outputs y artefactos (se generan en el container)
+# =============================================================================
+**/bin/
+**/obj/
+out/
+publish/
+dist/
+build/
+artifacts/
+*.nupkg
+*.snupkg
+
+# =============================================================================
+# Test results y coverage
+# =============================================================================
+TestResults/
+*.trx
+*.coverage*
+coverage/
+*.cobertura.xml
+*.opencover.xml
+coverage.json
+
+# =============================================================================
+# NuGet / paquetes locales
+# =============================================================================
+packages/
+*.nupkg
+nuget.config
+NuGet.Config
+
+# =============================================================================
+# Logs y temporales
+# =============================================================================
+logs/
+*.log
+*.tmp
+*.temp
+tmp/
+temp/
+
+# =============================================================================
+# Base de datos local (archivos .mdf, .ldf, SQLite, etc.)
+# =============================================================================
+*.mdf
+*.ldf
+*.db
+*.sqlite
+*.sqlite3
+
+# =============================================================================
+# Frontend (node_modules, build output, cache)
+# =============================================================================
+src/Frontend/node_modules/
+src/Frontend/dist/
+src/Frontend/build/
+src/Frontend/.vite/
+src/Frontend/.parcel-cache/
+src/Frontend/.turbo/
+src/Frontend/coverage/
+src/Frontend/.eslintcache
+src/Frontend/*.tsbuildinfo
+
+# =============================================================================
+# Docker / Docker Compose overrides locales
+# =============================================================================
+docker-compose.override.yml
+docker-compose.*.yml
+.docker/
+docker/*.tar
+docker/*.tgz
+
+# =============================================================================
+# Archivos grandes / binarios que no son código
+# =============================================================================
+*.zip
+*.tar
+*.gz
+*.7z
+*.rar
+*.iso
+*.img
+*.vhd
+*.vmdk
+*.ova
+*.ovf
+
+# =============================================================================
+# Certificados y keys de desarrollo (generados localmente)
+# =============================================================================
+aspnetcore-*.pfx
+localhost.pfx
+*.pfx
+localhost.crt
+localhost.key

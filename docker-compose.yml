@@ -1,0 +1,189 @@
+# docker-compose.yml — Entorno local de desarrollo + base para producción
+# Servicios: postgres (16-alpine) + migrator (one-shot) + api (build desde Dockerfile raíz)
+# Usa Docker secrets para contraseñas/claves (archivos en ./secrets/)
+# Healthchecks en ambos servicios; api depende de migrator completado exitosamente
+
+version: '3.8'
+
+services:
+  # =========================================================================
+  # PostgreSQL 16 (Alpine) — Base de datos principal
+  # =========================================================================
+  postgres:
+    image: postgres:16-alpine
+    container_name: enlatado-postgres
+    # Variables de entorno no sensibles; secretos van por archivos (secrets)
+    environment:
+      POSTGRES_DB: enlatado
+      POSTGRES_USER: enlatado
+      # POSTGRES_PASSWORD se lee desde secret (ver abajo)
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+      # Configuración de performance básica para desarrollo
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+    # Volúmenes: datos persistentes + scripts de inicialización
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Montar scripts SQL de init (RLS, extensiones, seed) en modo read-only
+      - ./init-sql:/docker-entrypoint-initdb.d:ro
+    # Secrets: contraseña de BD superusuario (archivo ./secrets/db_password.txt)
+    # y password del rol ecommerce_app (archivo ./secrets/db_app_password.txt) para init-sql
+    secrets:
+      - db_password
+      - db_app_password
+    # Puerto expuesto solo en localhost (no 0.0.0.0 por seguridad)
+    ports:
+      - "127.0.0.1:5432:5432"
+    # Healthcheck nativo de PostgreSQL
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U enlatado -d enlatado"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    # Límites de recursos (útiles en CI y prod)
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+        reservations:
+          memory: 256M
+
+  # =========================================================================
+  # Migrator — One-shot: aplica migraciones con rol dueño 'enlatado'
+  # =========================================================================
+  migrator:
+    image: postgres:16-alpine
+    container_name: enlatado-migrator
+    # Usa el mismo secret del superusuario para conectar como 'enlatado'
+    environment:
+      # Variables para el script de migración
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: enlatado
+      POSTGRES_USER: enlatado
+    # Montar script de migración idempotente
+    volumes:
+      - ./docs/build/migracion.sql:/migracion.sql:ro
+    # Secret del superusuario
+    secrets:
+      - db_password
+    # Ejecuta la migración y sale
+    entrypoint: >
+      /bin/sh -c "
+        echo 'Esperando a que PostgreSQL esté listo...' &&
+        until pg_isready -h postgres -U enlatado -d enlatado; do sleep 2; done &&
+        echo 'Aplicando migración idempotente...' &&
+        export PGPASSWORD=\$(cat /run/secrets/db_password | tr -d '\n') &&
+        psql -h postgres -U enlatado -d enlatado -v ON_ERROR_STOP=1 -f /migracion.sql &&
+        echo 'Migración completada exitosamente'
+      "
+    # Solo arranca cuando postgres está healthy
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # No reiniciar: es one-shot
+    restart: "no"
+    # Sin límites de memoria especiales (corta duración)
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  # =========================================================================
+  # API ASP.NET Core 11 — Backend Minimal APIs
+  # =========================================================================
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      # Args de build para versión, configuración
+      args:
+        BUILD_CONFIGURATION: Release
+        VERSION: ${APP_VERSION:-1.0.0-local}
+    container_name: enlatado-api
+    # Variables de entorno: configuración + referencias a secrets
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      # Connection string usa el rol ecommerce_app (NO superusuario) y lee password desde secret file
+      # El entrypoint del contenedor armará la variable ConnectionStrings__Ecommerce
+      # leyendo /run/secrets/db_app_password
+      # Program.cs usa GetConnectionString("Ecommerce")
+      ConnectionStrings__Ecommerce: "Host=postgres;Database=enlatado;Username=ecommerce_app;Password=__FROM_SECRET__"
+      # JWT: claves RSA leídas desde archivos (secrets)
+      Jwt__PrivateKeyPemFile: /run/secrets/jwt_private_key
+      Jwt__PublicKeyPemFile: /run/secrets/jwt_public_key
+      Jwt__Issuer: "enlatado-api"
+      Jwt__Audience: "enlatado-clients"
+      Jwt__AccessTokenMinutes: "15"
+      Jwt__RefreshTokenDays: "30"
+      # ARCA: certificado y password (solo si se usa facturación)
+      Arca__Certificado__Path: /run/secrets/arca_cert
+      Arca__Certificado__PasswordFile: /run/secrets/arca_cert_password
+      Arca__Ambiente: "Homologacion"
+      Arca__CuitEmisor: "20000000000"
+      # MercadoPago: dummy para desarrollo (validación Options pattern)
+      MercadoPago__AccessToken: "TEST_ACCESS_TOKEN"
+      MercadoPago__WebhookSecret: "TEST_WEBHOOK_SECRET"
+      MercadoPago__WebhookBaseUrl: "http://localhost:8080/api/v1/pagos/webhook"
+      # Logging: consola estructurada (JSON en prod, simple en dev)
+      Logging__LogLevel__Default: "Information"
+      Logging__LogLevel__Microsoft.AspNetCore: "Warning"
+      Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command: "Warning"
+    # Secrets: todos los valores sensibles (nunca en environment plano)
+    secrets:
+      - db_password
+      - db_app_password
+      - jwt_private_key
+      - jwt_public_key
+      - arca_cert
+      - arca_cert_password
+      - admin_password
+    # Puerto API: solo localhost por seguridad
+    ports:
+      - "127.0.0.1:8080:8080"
+    # La API arranca solo cuando migrator terminó exitosamente
+    depends_on:
+      migrator:
+        condition: service_completed_successfully
+    # Healthcheck propio de la app (endpoint /health)
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    # Límites de recursos
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: '0.5'
+        reservations:
+          memory: 256M
+          cpus: '0.25'
+
+# =========================================================================
+# Secrets — Archivos en ./secrets/ (NO commitear, ver .gitignore y .env.example)
+# =========================================================================
+secrets:
+  db_password:
+    file: ./secrets/db_password.txt
+  db_app_password:
+    file: ./secrets/db_app_password.txt
+  jwt_private_key:
+    file: ./secrets/jwt_private_key.pem
+  jwt_public_key:
+    file: ./secrets/jwt_public_key.pem
+  arca_cert:
+    file: ./secrets/arca_cert.pfx
+  arca_cert_password:
+    file: ./secrets/arca_cert_password.txt
+  admin_password:
+    file: ./secrets/admin_password.txt
+
+# =========================================================================
+# Volúmenes persistentes
+# =========================================================================
+volumes:
+  pgdata:
+    # Driver local por defecto; en prod podrías usar driver nfs/ebs/etc.
+    driver: local

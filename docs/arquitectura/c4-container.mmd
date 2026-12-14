@@ -1,0 +1,25 @@
+```mermaid
+C4Container
+    title Contenedores C4 — Ecommerce Enlatado
+    Person(vendedor, Vendedor / Cajero, Usuario POS en la sucursal)
+    System_Boundary(vercel, Vercel — frontend estático SaaS, o Nginx/Docker on-prem)
+    Container(frontend, PWA Vanilla JS + Vite, ES Modules sin framework, componentes Stitch adaptados, Service Worker. Bundle chico, mobile-first)
+    End
+    System_Boundary(ec2, AWS EC2 t3.micro + Docker, o PC/VPS del cliente on-prem con el mismo Compose)
+    Container(caddy, Caddy, Reverse proxy, HTTPS automático Let's Encrypt, headers de seguridad)
+    Container(api, API .NET — Minimal APIs, Monolito modular en capas: Api, Application, Domain, Infrastructure. OpenAPI 3.1, JWT RS256 + refresh + TOTP)
+    ContainerDb(pg, PostgreSQL 16 — RDS o Docker, Schema compartido, sucursal_id + RLS, JSONB para atributos dinámicos)
+    Container(s3, S3 o volumen local, PDFs de facturas, modelos 3D, videos y backups)
+    System_Ext(secrets, AWS Secrets Manager / secret files, Clave JWT, certificado ARCA y password de BD. Nunca en el repo)
+    System_Ext(arca, ARCA WSFEv1, SOAP)
+    System_Ext(mp, MercadoPago / Toque, API + webhooks)
+    Rel(vendedor, frontend, Usa el POS en navegador o tablet, HTTPS)
+    Rel(frontend, caddy, Llama la API vía HTTPS con JWT Bearer)
+    Rel(caddy, api, reverse_proxy a 127.0.0.1:8080)
+    Rel(api, pg, EF Core Code-First, SET LOCAL app.current_sucursal por transacción, puerto 5432 solo interno)
+    Rel(api, s3, Guarda y lee PDFs y media)
+    Rel(api, secrets, Lee secretos al arrancar)
+    Rel(api, arca, FECAESolicitar con reintentos y circuit breaker por Polly)
+    Rel(api, mp, Crea cobros y verifica webhooks firmados)
+    UpdateRelStyle(vendedor, frontend, $offsetY=-40)
+```

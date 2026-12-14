@@ -1,0 +1,373 @@
+# .github/workflows/ci-cd.yml — Pipeline CI/CD completo
+# Jobs: build-test → security-scan → code-quality → docker-build → deploy (condicional)
+# Deploy a AWS/Vercel solo si existen secrets correspondientes y branch es main/develop
+
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+  workflow_dispatch: {}
+
+# Variables de entorno globales del workflow
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME_API: ${{ github.repository }}/api
+  IMAGE_NAME_FRONTEND: ${{ github.repository }}/frontend
+  DOTNET_VERSION: '11.0.x'
+  NODE_VERSION: '20.x'
+
+# Permisos por defecto (mínimos; se amplían por job donde hace falta)
+permissions:
+  contents: read
+  packages: read
+  attestations: read
+  id-token: read
+
+jobs:
+  # =========================================================================
+  # 1. BUILD & TEST BACKEND (.NET 11)
+  # =========================================================================
+  build-test-backend:
+    name: Build & Test Backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Cache de NuGet packages entre runs
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # Necesario para GitVersion, SonarCloud, etc.
+
+      - name: Setup .NET ${{ env.DOTNET_VERSION }}
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+          cache: true
+
+      - name: Restore dependencies
+        run: dotnet restore src/Api/Api.csproj
+        # Si falla restore, el pipeline para aquí
+
+      - name: Build (Release, no-restore)
+        run: dotnet build src/Api/Api.csproj --configuration Release --no-restore
+
+      - name: Format check (dotnet format)
+        run: dotnet format src/Api/Api.csproj --verify-no-changes --verbosity detailed
+        # Falla si hay diferencias de formato (equivalente a lint)
+
+      - name: Check EF Contains bug (Python script)
+        run: python scripts/check_ef_contains.py
+        # Detecta array.Contains() en lambdas LINQ a EF que causan TypeLoadException en C# 14
+        # Ver docs/build/LOG.md fase 5h para detalles
+
+      - name: Run tests (xUnit + coverage)
+        run: |
+          dotnet test src/Api/Api.csproj \
+            --configuration Release \
+            --no-build \
+            --collect:"XPlat Code Coverage" \
+            --results-directory ./TestResults \
+            --logger "trx;LogFileName=test_results.trx" \
+            --filter "Category!=Integration"  # Saltar tests que necesitan Postgres real
+
+      - name: Upload coverage (Codecov)
+        uses: codecov/codecov-action@v4
+        if: always()
+        with:
+          files: ./TestResults/**/coverage.cobertura.xml
+          fail_ci_if_error: false  # No bloquear por coverage bajo por ahora
+
+      - name: Upload test results (artifact)
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results
+          path: TestResults/
+          retention-days: 7
+
+  # =========================================================================
+  # 2. SECURITY SCANNING (vulnerabilidades, Trivy, SBOM)
+  # =========================================================================
+  security-scan:
+    name: Security Scanning
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: build-test-backend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET ${{ env.DOTNET_VERSION }}
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Check vulnerable NuGet packages
+        run: |
+          echo "=== src/Api ==="
+          dotnet list src/Api/Api.csproj package --vulnerable --include-transitive || true
+          echo "=== src/Domain ==="
+          dotnet list src/Domain/Domain.csproj package --vulnerable --include-transitive || true
+          echo "=== src/Data ==="
+          dotnet list src/Data/Data.csproj package --vulnerable --include-transitive || true
+        # || true para no fallar el job; revisar output manualmente o en artifact
+
+      - name: Trivy filesystem scan (HIGH/CRITICAL)
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          format: 'sarif'
+          output: 'trivy-results.sarif'
+          severity: 'HIGH,CRITICAL'
+          ignore-unfixed: true
+
+      - name: Upload Trivy results to GitHub Security tab
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: trivy-results.sarif
+          category: trivy
+
+      - name: Generate SBOM (CycloneDX)
+        run: dotnet sbom src/Api/Api.csproj -o sbom.cdx.json
+
+      - name: Upload SBOM as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: sbom.cdx.json
+          retention-days: 90
+
+  # =========================================================================
+  # 3. CODE QUALITY (SonarCloud + CodeQL)
+  # =========================================================================
+  code-quality:
+    name: Code Quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: build-test-backend
+    # Solo correr si existe SONAR_TOKEN (configurar en repo settings)
+    if: ${{ secrets.SONAR_TOKEN != '' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup .NET ${{ env.DOTNET_VERSION }}
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: SonarCloud Scan
+        uses: SonarSource/sonarcloud-github-action@master
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          args: >
+            -Dsonar.projectKey=${{ github.repository }}
+            -Dsonar.organization=${{ github.repository_owner }}
+            -Dsonar.cs.opencover.reportsPaths=TestResults/**/coverage.opencover.xml
+            -Dsonar.exclusions=**/Migrations/**,**/obj/**,**/bin/**
+
+      - name: Initialize CodeQL (C#)
+        uses: github/codeql-action/init@v3
+        with:
+          languages: csharp
+          queries: +security-and-quality
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:csharp"
+
+  # =========================================================================
+  # 4. DOCKER BUILD & PUSH (multi-arch opcional, solo main/develop)
+  # =========================================================================
+  docker-build:
+    name: Build & Push Docker Images
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: [build-test-backend, security-scan, code-quality]
+    # Solo push en branches principales; PRs solo build local (sin push)
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop'
+    permissions:
+      contents: read
+      packages: write
+      attestations: write
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata for API image
+        id: meta-api
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_API }}
+          tags: |
+            type=ref,event=branch
+            type=sha,prefix=
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and push API image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: Dockerfile
+          push: true
+          tags: ${{ steps.meta-api.outputs.tags }}
+          labels: ${{ steps.meta-api.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: true
+          sbom: true
+          # Build args
+          build-args: |
+            BUILD_CONFIGURATION=Release
+            VERSION=${{ github.sha }}
+
+      - name: Extract metadata for Frontend image
+        id: meta-frontend
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_FRONTEND }}
+          tags: |
+            type=ref,event=branch
+            type=sha,prefix=
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and push Frontend image (prod Dockerfile)
+        uses: docker/build-push-action@v5
+        if: ${{ hashFiles('src/Frontend/Dockerfile.prod') != '' }}
+        with:
+          context: .
+          file: src/Frontend/Dockerfile.prod
+          push: true
+          tags: ${{ steps.meta-frontend.outputs.tags }}
+          labels: ${{ steps.meta-frontend.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # =========================================================================
+  # 5. DEPLOY STAGING (branch develop → entorno staging)
+  # =========================================================================
+  deploy-staging:
+    name: Deploy Staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: docker-build
+    if: github.ref == 'refs/heads/develop'
+    environment: staging
+    # Requiere secrets: AWS_* para EC2/ECS, o SSH keys
+    steps:
+      - name: Deploy to Staging (EC2/ECS via SSH/SSM)
+        if: ${{ secrets.AWS_STAGING_HOST != '' }}
+        run: |
+          echo "🚀 Deploying to Staging..."
+          # Ejemplo usando SSH (reemplazar por tu estrategia: ECS, SSM, Ansible, etc.)
+          # ssh -o StrictHostKeyChecking=no ubuntu@${{ secrets.AWS_STAGING_HOST }} \
+          #   "cd /opt/enlatado && docker compose pull && docker compose up -d"
+
+      - name: Smoke tests Staging
+        if: ${{ secrets.STAGING_API_URL != '' }}
+        run: |
+          echo "🔍 Running smoke tests against ${{ secrets.STAGING_API_URL }}"
+          sleep 30  # Esperar a que la app inicie
+          curl -f ${{ secrets.STAGING_API_URL }}/health || exit 1
+          curl -f ${{ secrets.STAGING_API_URL }}/health/ready || exit 1
+          echo "✅ Staging smoke tests passed"
+
+  # =========================================================================
+  # 6. DEPLOY PRODUCTION (branch main → producción, con approval)
+  # =========================================================================
+  deploy-production:
+    name: Deploy Production
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: docker-build
+    if: github.ref == 'refs/heads/main'
+    environment: production
+    # Requiere approval manual (configurar en Environment settings → Required reviewers)
+    steps:
+      - name: Manual approval gate
+        uses: trstringer/manual-approval@v1
+        if: ${{ secrets.PRODUCTION_APPROVERS != '' }}
+        with:
+          secret: ${{ github.token }}
+          approvers: ${{ secrets.PRODUCTION_APPROVERS }}
+          minimum-approvals: 1
+          issue-title: "🚀 Deploy to Production?"
+
+      - name: Deploy to Production (EC2/ECS)
+        if: ${{ secrets.AWS_PROD_HOST != '' }}
+        run: |
+          echo "🚀 Deploying to Production..."
+          # ssh -o StrictHostKeyChecking=no ubuntu@${{ secrets.AWS_PROD_HOST }} \
+          #   "cd /opt/enlatado && docker compose pull && docker compose up -d"
+
+      - name: Vercel Deploy Frontend (producción)
+        uses: amondnet/vercel-action@v25
+        if: ${{ secrets.VERCEL_TOKEN != '' && secrets.VERCEL_ORG_ID != '' && secrets.VERCEL_PROJECT_ID != '' }}
+        with:
+          vercel-token: ${{ secrets.VERCEL_TOKEN }}
+          vercel-org-id: ${{ secrets.VERCEL_ORG_ID }}
+          vercel-project-id: ${{ secrets.VERCEL_PROJECT_ID }}
+          vercel-args: '--prod'
+
+      - name: Post-deploy verification Production
+        if: ${{ secrets.PROD_API_URL != '' }}
+        run: |
+          echo "🔍 Verifying production deployment..."
+          curl -f ${{ secrets.PROD_API_URL }}/health
+          curl -f ${{ secrets.PROD_API_URL }}/health/ready
+          echo "✅ Production deployment verified"
+
+  # =========================================================================
+  # 7. NOTIFY (siempre corre, informa resultado final)
+  # =========================================================================
+  notify:
+    name: Notify Result
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [deploy-staging, deploy-production]
+    if: always()
+    steps:
+      - name: Determine overall status
+        id: status
+        run: |
+          if [[ "${{ needs.deploy-staging.result }}" == "failure" || "${{ needs.deploy-production.result }}" == "failure" ]]; then
+            echo "overall=failure" >> $GITHUB_OUTPUT
+          elif [[ "${{ needs.deploy-staging.result }}" == "success" || "${{ needs.deploy-production.result }}" == "success" ]]; then
+            echo "overall=success" >> $GITHUB_OUTPUT
+          else
+            echo "overall=skipped" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Notify on failure (Slack/Discord/Email)
+        if: steps.status.outputs.overall == 'failure'
+        run: |
+          echo "❌ Pipeline failed. Check GitHub Actions: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          # Ejemplo Slack webhook (configurar SLACK_WEBHOOK_URL en secrets):
+          # curl -X POST -H 'Content-type: application/json' \
+          #   --data '{"text":"🚨 *Build Failed*: ${{ github.repository }} #${{ github.run_number }}"}' \
+          #   ${{ secrets.SLACK_WEBHOOK_URL }}
+
+      - name: Notify on success
+        if: steps.status.outputs.overall == 'success'
+        run: |
+          echo "✅ Pipeline succeeded. Deployed to ${{ needs.deploy-staging.result == 'success' && 'Staging' || '' }}${{ needs.deploy-production.result == 'success' && ' Production' || '' }}"

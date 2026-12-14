@@ -1,0 +1,90 @@
+using Ecommerce.Api.Services.Afip;
+using Microsoft.Extensions.Configuration;
+using Xunit;
+using Ecommerce.Api.Security;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Ecommerce.Tests.Afip;
+
+public sealed class AfipTests
+{
+    [Fact]
+    public void CalcularIva_SeparaNetoEImpuestoAl21()
+    {
+        var result = AfipIva.Calcular(121m, [(21m, 1m)]);
+        Assert.Equal(100m, result[0].Neto);
+        Assert.Equal(21m, result[0].Importe);
+    }
+
+    [Fact]
+    public void CalcularIva_DistribuyeTotalEntreTasasYRedondeaAlCentavo()
+    {
+        var result = AfipIva.Calcular(100m, [(21m, 2m), (10.5m, 1m)]);
+        Assert.Equal(100m, result.Sum(x => x.Neto + x.Importe));
+        Assert.Equal(2, result.Count);
+        Assert.Equal(10.5m, result[1].Porcentaje);
+    }
+
+    [Fact]
+    public void IvaCodigo_RechazaTasaNoSoportada()
+        => Assert.Throws<ArgumentOutOfRangeException>(() => AfipIva.Codigo(19m));
+
+    [Fact]
+    public async Task Configuracion_RequiereCuitValidoYArchivosSecretosExistentes()
+    {
+        var values = new Dictionary<string, string?>
+        {
+            ["AFIP:Cuit"] = "20-12345678-6", ["AFIP:PuntoVenta"] = "1", ["AFIP:Ambiente"] = "Homologacion",
+            ["AFIP:CertificadoPath"] = "missing-cert.pem", ["AFIP:ClavePrivadaPath"] = "missing-key.pem"
+        };
+        var config = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+        var provider = new EnvironmentAfipTenantConfigProvider(config);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => provider.ObtenerAsync(1, CancellationToken.None));
+    }
+
+    [Fact]
+    public void SeleccionCondicionIva_EsEnumCerrado()
+    {
+        Assert.True(Enum.IsDefined(CondicionIva.ResponsableInscripto));
+        Assert.False(Enum.IsDefined((CondicionIva)99));
+    }
+
+    [Fact]
+    public async Task FakeAfip_NoRealizaLlamadasYDevuelveAutorizacionDeterminista()
+    {
+        var fake = new FakeAfipClient();
+        var config = new AfipTenantConfig("20-12345678-6", 4, AfipAmbiente.Homologacion, "cert.pem", "key.pem");
+        var last = await fake.ObtenerUltimoAutorizadoAsync(config, 6, CancellationToken.None);
+        var result = await fake.SolicitarCaeAsync(config,
+            new ComprobanteSolicitud(20123456786, 4, 6, last + 1, 0, 99, 1, 100, 0, 0, 0, 100, [], DateTime.UtcNow), CancellationToken.None);
+        Assert.True(result.Autorizado);
+        Assert.Equal(70000000000001, result.Cae);
+        Assert.Equal(1, fake.Solicitudes);
+    }
+
+    [Fact]
+    public async Task PoliciesDeFacturacion_ExistenEnRegistroDeAutorizacion()
+    {
+        var services = new ServiceCollection();
+        services.AddPermissionPolicies();
+        using var provider = services.BuildServiceProvider();
+        var options = provider.GetRequiredService<Microsoft.AspNetCore.Authorization.IAuthorizationPolicyProvider>();
+        Assert.NotNull(await options.GetPolicyAsync("facturacion.emitir"));
+        Assert.NotNull(await options.GetPolicyAsync("facturacion.ver"));
+    }
+}
+
+internal sealed class FakeAfipClient : IAfipClient
+{
+    public int Solicitudes { get; private set; }
+    public Task<int> ObtenerUltimoAutorizadoAsync(AfipTenantConfig config, int tipo, CancellationToken cancellationToken) => Task.FromResult(12);
+    public Task<ComprobanteAutorizacion> SolicitarCaeAsync(AfipTenantConfig config, ComprobanteSolicitud comprobante, CancellationToken cancellationToken)
+    {
+        Solicitudes++;
+        return Task.FromResult(new ComprobanteAutorizacion(true, 70000000000001, DateTime.UtcNow.Date.AddDays(10), null, "fake"));
+    }
+    public Task<AfipComprobanteEstado> ConsultarComprobanteAsync(AfipTenantConfig config, int tipo, int numero, CancellationToken cancellationToken)
+        => Task.FromResult(new AfipComprobanteEstado(false, numero - 1, null, null, "fake"));
+    public Task<IReadOnlyList<(int Codigo, string Descripcion)>> ObtenerAlicuotasAsync(AfipTenantConfig config, CancellationToken cancellationToken)
+        => Task.FromResult<IReadOnlyList<(int, string)>>([(5, "21%")]);
+}

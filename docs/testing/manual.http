@@ -1,0 +1,407 @@
+# Manual de testing con REST Client (VS Code)
+# ============================================
+# Cómo usar:
+# 1. Instalá la extensión "REST Client" (Huachao Mao) en VS Code.
+# 2. Abrí este archivo (docs/testing/manual.http).
+# 3. Actualizá las variables de abajo con tus valores reales.
+#    - @adminPass = `cat secrets/admin_password.txt`
+#    - @vendedorPass = `cat secrets/seed_vendedor2_password.txt`
+# 4. Cada request tiene un botón "Send Request" arriba → clic para ejecutar.
+# 5. Copiá accessToken/refreshToken de las respuestas y pegalos en @token / @refreshToken.
+#
+# NOTA: Las contraseñas NO están hardcodeadas. Usá los valores generados por:
+#   - scripts/dev-secrets.sh → secrets/admin_password.txt
+#   - scripts/seed-dev.sh  → secrets/seed_vendedor2_password.txt
+
+@baseUrl = http://localhost:8080/api/v1
+@token = 
+@refreshToken = 
+
+# --- USUARIOS DE DESARROLLO (generados por scripts) ---
+@adminEmail = admin@demo.local
+@adminPass =  # PEGÁ ACÁ: cat secrets/admin_password.txt
+@vendedorEmail = vendedor2@demo.local
+@vendedorPass =  # PEGÁ ACÁ: cat secrets/seed_vendedor2_password.txt
+
+# ============================================================
+# 1. HEALTH (público, sin auth)
+# ============================================================
+### Health check
+GET {{baseUrl}}/../health
+
+# ============================================================
+# 2. LOGIN ADMIN (primer login → requires2FA: true)
+# ============================================================
+### Login admin (primer vez - devuelve totpSetup)
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{adminEmail}}",
+  "password": "{{adminPass}}"
+}
+
+# ============================================================
+# 3. VERIFICAR 2FA (primer login de Admin)
+# ============================================================
+### 2FA Verify - PEGÁ TU CÓDIGO DE 6 DÍGITOS DE GOOGLE AUTHENTICATOR
+# Usá el 'manualEntryKey' que te devolvió el login anterior para configurar la app.
+POST {{baseUrl}}/auth/2fa/verify
+Content-Type: application/json
+Authorization: Bearer {{token}}
+
+{
+  "code": "123456"
+}
+
+# ============================================================
+# 4. LOGIN ADMIN CON 2FA (login normal después de activar 2FA)
+# ============================================================
+### Login admin con 2FA - PEGÁ TU CÓDIGO ACTUAL DE 6 DÍGITOS
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{adminEmail}}",
+  "password": "{{adminPass}}",
+  "totpCode": "123456"
+}
+
+# ============================================================
+# 5. REFRESH TOKEN
+# ============================================================
+### Refresh token (usa @refreshToken del login anterior)
+POST {{baseUrl}}/auth/refresh
+Content-Type: application/json
+
+{
+  "refreshToken": "{{refreshToken}}"
+}
+
+# ============================================================
+# 6. PERFIL (ME)
+# ============================================================
+### Me - Ver perfil del usuario logueado
+GET {{baseUrl}}/auth/me
+Authorization: Bearer {{token}}
+
+# ============================================================
+# 7. CREAR PRODUCTO (requiere policy productos.editar - Admin)
+# ============================================================
+### Crear producto en sucursal actual (la del token JWT)
+POST {{baseUrl}}/productos
+Content-Type: application/json
+Authorization: Bearer {{token}}
+
+{
+  "codigo": "PROD-001",
+  "nombre": "Producto Test 1",
+  "descripcion": "Descripción de prueba",
+  "precioLista": 1500.00,
+  "precioCosto": 900.00,
+  "stockActual": 100,
+  "stockMinimo": 10,
+  "unidad": "Unidad",
+  "tieneVariantes": false,
+  "atributos": {
+    "marca": "TestBrand",
+    "categoria": "Test"
+  }
+}
+
+# ============================================================
+# 8. LISTAR PRODUCTOS (requiere policy productos.ver)
+# ============================================================
+### Listar productos (paginado, filtros)
+GET {{baseUrl}}/productos?page=1&pageSize=20
+Authorization: Bearer {{token}}
+
+### Buscar productos (para POS - búsqueda rápida)
+GET {{baseUrl}}/productos/buscar?q=PROD&limite=10
+Authorization: Bearer {{token}}
+
+# ============================================================
+# 9. CAJA: CREAR CAJA (requiere policy caja.operar)
+# ============================================================
+### Crear caja
+POST {{baseUrl}}/cajas
+Content-Type: application/json
+Authorization: Bearer {{token}}
+
+{
+  "nombre": "Caja Principal"
+}
+
+# ============================================================
+# 10. CAJA: ABRIR ARQUEO (requiere policy caja.operar)
+# ============================================================
+### Abrir arqueo en caja 1 (cambia el ID si tu caja no es 1)
+POST {{baseUrl}}/cajas/1/arqueo
+Content-Type: application/json
+Authorization: Bearer {{token}}
+
+{
+  "efectivoInicial": 5000.00,
+  "observaciones": "Apertura mañana"
+}
+
+# ============================================================
+# 11. VENTA: CREAR VENTA EN EFECTIVO (requiere policy ventas.crear)
+# ============================================================
+### Crear venta con pago en efectivo
+# REQUISITOS:
+# - Tener al menos 1 producto creado (usa el ID real de tu producto)
+# - Tener caja creada y arqueo ABIERTO en esa caja
+# - Cambia 'productoId' y 'cajaId' por tus IDs reales
+POST {{baseUrl}}/ventas
+Content-Type: application/json
+Authorization: Bearer {{token}}
+
+{
+  "detalles": [
+    {
+      "productoId": 1,
+      "cantidad": 2,
+      "precioUnitario": 1500.00,
+      "descuento": 0
+    }
+  ],
+  "pagos": [
+    {
+      "medio": "Efectivo",
+      "monto": 3000.00
+    }
+  ],
+  "observaciones": "Venta test manual"
+}
+
+# ============================================================
+# 12. VENTA: LISTAR VENTAS (requiere policy ventas.crear)
+# ============================================================
+### Listar ventas (paginado, filtros)
+GET {{baseUrl}}/ventas?page=1&pageSize=20
+Authorization: Bearer {{token}}
+
+### Ver detalle de una venta (cambia ID)
+GET {{baseUrl}}/ventas/1
+Authorization: Bearer {{token}}
+
+# ============================================================
+# 13. PAGOS: ESTADO DE PAGOS POR VENTA (requiere policy pagos.leer)
+# ============================================================
+### Ver estado de pagos de la venta 1 (cambia ID)
+GET {{baseUrl}}/pagos/1/estado
+Authorization: Bearer {{token}}
+
+# ============================================================
+# 14. REPORTES: VENTAS DIARIAS (requiere policy reportes.ver)
+# ============================================================
+### Ventas diarias (últimos 7 días)
+GET {{baseUrl}}/reportes/ventas-diarias?desde=2026-12-01&hasta=2026-12-13
+Authorization: Bearer {{token}}
+
+# ============================================================
+# 15. REPORTES: STOCK BAJO (requiere policy reportes.ver)
+# ============================================================
+### Productos con stock bajo mínimo
+GET {{baseUrl}}/reportes/stock-bajo
+Authorization: Bearer {{token}}
+
+# ============================================================
+# 16. REPORTES: TOP PRODUCTOS (requiere policy reportes.ver)
+# ============================================================
+### Top 10 productos vendidos (últimos 30 días)
+GET {{baseUrl}}/reportes/top-productos?desde=2026-11-13&hasta=2026-12-13&limite=10
+Authorization: Bearer {{token}}
+
+# ============================================================
+# 17. REPORTES: MARGEN BRUTO (requiere policy reportes.ver)
+# ============================================================
+### Margen bruto (últimos 30 días)
+GET {{baseUrl}}/reportes/margen-bruto?desde=2026-11-13&hasta=2026-12-13
+Authorization: Bearer {{token}}
+
+# ============================================================
+# 18. LOGOUT
+# ============================================================
+### Logout (revoca el refresh token)
+POST {{baseUrl}}/auth/logout
+Content-Type: application/json
+Authorization: Bearer {{token}}
+
+{
+  "refreshToken": "{{refreshToken}}"
+}
+
+# ============================================================
+# 19. AISLAMIENTO: LOGIN VENDEDOR SUCURSAL 2
+# ============================================================
+### Login vendedor sucursal 2 (generado por seed-dev.sh workaround)
+# PRIMERO: creá sucursal 2 + vendedor con los workarounds del manual
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{vendedorEmail}}",
+  "password": "{{vendedorPass}}"
+}
+
+# ============================================================
+# 20. AISLAMIENTO: LISTAR PRODUCTOS COMO VENDEDOR SUCURSAL 2
+# ============================================================
+### DEBE VER ARRAY VACÍO (productos de sucursal 1 no se ven por RLS)
+# Actualizá @token con el accessToken del login vendedor antes de enviar
+GET {{baseUrl}}/productos?page=1&pageSize=20
+Authorization: Bearer {{token}}
+
+# ============================================================
+# 21. AISLAMIENTO: CREAR PRODUCTO COMO VENDEDOR SUCURSAL 2
+# ============================================================
+### ⚠️ DEVUELVE 403 FORBIDDEN - El rol Vendedor NO tiene policy productos.editar
+### Solo Admin puede crear productos. Ver Permissions.cs
+POST {{baseUrl}}/productos
+Content-Type: application/json
+Authorization: Bearer {{token}}
+
+{
+  "codigo": "PROD-S2-001",
+  "nombre": "Producto Sucursal 2",
+  "precioLista": 2000.00,
+  "precioCosto": 1200.00,
+  "stockActual": 50,
+  "stockMinimo": 5,
+  "unidad": "Unidad",
+  "tieneVariantes": false
+}
+
+# ============================================================
+# 22. AISLAMIENTO: VOLVER A ADMIN Y VERIFICAR QUE NO VE PRODUCTO S2
+# ============================================================
+### Login admin de nuevo (con 2FA), actualizá @token, después:
+GET {{baseUrl}}/productos?page=1&pageSize=20
+Authorization: Bearer {{token}}
+# DEBE VER SOLO PRODUCTOS DE SUCURSAL 1 (NO el "PROD-S2-001" si se creó vía SQL en sucursal 2)
+
+# ============================================================
+# 23. CLIENTES: CREAR CLIENTE (requiere policy clientes.editar)
+# ============================================================
+### Crear cliente
+POST {{baseUrl}}/clientes
+Content-Type: application/json
+Authorization: Bearer {{token}}
+
+{
+  "documento": "12345678",
+  "nombre": "Cliente Test",
+  "email": "cliente@test.com",
+  "telefono": "3511234567",
+  "direccion": "Calle Falsa 123"
+}
+
+# ============================================================
+# 24. CLIENTES: BUSCAR PARA POS (requiere policy clientes.ver)
+# ============================================================
+### Búsqueda rápida para POS
+GET {{baseUrl}}/clientes/buscar?q=Cliente
+Authorization: Bearer {{token}}
+
+# ============================================================
+# 25. COMPRAS: CREAR PROVEEDOR (requiere policy compras.editar)
+# ============================================================
+### Crear proveedor
+POST {{baseUrl}}/proveedores
+Content-Type: application/json
+Authorization: Bearer {{token}}
+
+{
+  "nombre": "Proveedor Test",
+  "cuit": "20-12345678-9",
+  "email": "proveedor@test.com",
+  "telefono": "3519876543",
+  "direccion": "Av. Siempre Viva 742",
+  "condicionIva": "ResponsableInscripto"
+}
+
+# ============================================================
+# 26. COMPRAS: CREAR ORDEN DE COMPRA (requiere policy compras.editar)
+# ============================================================
+### Crear orden de compra (cambia proveedorId y productoId por reales)
+POST {{baseUrl}}/compras
+Content-Type: application/json
+Authorization: Bearer {{token}}
+
+{
+  "proveedorId": 1,
+  "detalles": [
+    {
+      "productoId": 1,
+      "cantidad": 10,
+      "precioUnitario": 800.00
+    }
+  ],
+  "observaciones": "Compra test"
+}
+
+# ============================================================
+# 27. ARCA: ENDPOINTS (requiere policy arca.config / facturacion.ver)
+# ============================================================
+### Ver parámetros ARCA configurados (dummy en dev)
+GET {{baseUrl}}/arca/parametros
+Authorization: Bearer {{token}}
+
+### Último comprobante autorizado (punto de venta 1, factura A=1)
+GET {{baseUrl}}/arca/ultimo-autorizado?tipoComprobante=1&puntoVenta=1
+Authorization: Bearer {{token}}
+
+### Consultar comprobante
+GET {{baseUrl}}/arca/consultar?tipoComprobante=1&puntoVenta=1&numeroComprobante=1
+Authorization: Bearer {{token}}
+
+### Parámetros AFIP (tipos IVA, conceptos, etc.)
+GET {{baseUrl}}/arca/parametros/tipos-iva
+Authorization: Bearer {{token}}
+
+# ============================================================
+# 28. PAGOS MERCADOPAGO: CREAR PREFERENCIA (requiere policy pagos.crear)
+# ============================================================
+### Crear preferencia Checkout Pro (devuelve 503 en dev sin credenciales reales)
+POST {{baseUrl}}/pagos/mercadopago/preferencia
+Content-Type: application/json
+Authorization: Bearer {{token}}
+
+{
+  "ventaId": 1,
+  "monto": 3000.00,
+  "descripcion": "Venta #1",
+  "externalReference": "venta-1",
+  "payerEmail": "cliente@test.com"
+}
+
+# ============================================================
+# 29. PAGOS: GENERAR QR (requiere policy pagos.crear)
+# ============================================================
+### Generar QR MercadoPago (devuelve 503 en dev)
+POST {{baseUrl}}/pagos/qr
+Content-Type: application/json
+Authorization: Bearer {{token}}
+
+{
+  "ventaId": 1,
+  "monto": 3000.00,
+  "proveedor": "MercadoPago",
+  "descripcion": "Venta #1 QR",
+  "expiracionMinutos": 15
+}
+
+# ============================================================
+# 30. PAGOS: RECONCILIACIÓN (requiere policy pagos.reconciliar)
+# ============================================================
+### Reconciliación de pagos pendientes (últimos 30 min por defecto)
+GET {{baseUrl}}/pagos/reconciliacion?minutosAntiguedad=30
+Authorization: Bearer {{token}}
+
+# ============================================================
+# VARIABLES PARA COPIAR/PEGAR RÁPIDO (actualizá después de cada login)
+# ============================================================
+# @token = eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9...
+# @refreshToken = opq_abcdef123456...
