@@ -31,6 +31,7 @@ public sealed class EndpointAuthorizationTests
                 || pattern.Equals("/api/v1/modulos", StringComparison.OrdinalIgnoreCase)
                 || pattern.StartsWith("/compartir/producto/", StringComparison.OrdinalIgnoreCase)
                 || pattern.EndsWith("/login", StringComparison.OrdinalIgnoreCase)
+                || pattern.EndsWith("/2fa/verify", StringComparison.OrdinalIgnoreCase) // alta inicial: valida email + contraseña + código
                 || pattern.Contains("/webhook", StringComparison.OrdinalIgnoreCase)
                 || pattern.EndsWith("/refresh", StringComparison.OrdinalIgnoreCase)
                 || pattern.EndsWith("/logout", StringComparison.OrdinalIgnoreCase)
