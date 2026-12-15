@@ -9,8 +9,9 @@ public sealed class SeoModuleTests
     public void Robots_BlocksPrivateAreas_AndPointsToSitemap()
     {
         var r = SeoModule.Robots("https://x.com");
-        Assert.Contains("Disallow: /dueno/", r);
-        Assert.Contains("Disallow: /caja/", r);
+        Assert.Contains("Disallow: /api/", r);
+        Assert.Contains("Disallow: /tienda/checkout", r);
+        Assert.DoesNotContain("Disallow: /dueno/", r); // el noindex de esas páginas tiene que poder leerse
         Assert.Contains("Sitemap: https://x.com/sitemap.xml", r);
     }
 

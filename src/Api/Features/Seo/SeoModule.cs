@@ -21,7 +21,7 @@ public sealed class SeoModule : IEndpointModule
     private static string Base(HttpContext ctx) => $"{ctx.Request.Scheme}://{ctx.Request.Host}";
 
     public static string Robots(string baseUrl) =>
-        "User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /caja/\nDisallow: /dueno/\nDisallow: /tienda/carrito\nDisallow: /tienda/checkout\n\n" +
+        "User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /tienda/carrito\nDisallow: /tienda/checkout\n\n" +
         $"Sitemap: {baseUrl}/sitemap.xml\n";
 
     public static string Sitemap(string baseUrl)
