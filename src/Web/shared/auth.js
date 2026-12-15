@@ -153,7 +153,8 @@ function renderCredentialsStep(form, { title, onSuccess }) {
   setTimeout(() => emailField.input.focus(), 0);
   
   // Handler submit
-  form.addEventListener('submit', async (e) => {
+  if (form._alEnviar) form.removeEventListener('submit', form._alEnviar); // un solo handler por paso
+  form.addEventListener('submit', form._alEnviar = async (e) => {
     e.preventDefault();
     clearFieldError(emailField);
     clearFieldError(passwordField);
@@ -281,7 +282,8 @@ function renderTotpStep(form, { title, onSuccess, isSetup, totpSetup }) {
   
   setTimeout(() => totpField.input.focus(), 0);
   
-  form.addEventListener('submit', async (e) => {
+  if (form._alEnviar) form.removeEventListener('submit', form._alEnviar); // un solo handler por paso
+  form.addEventListener('submit', form._alEnviar = async (e) => {
     e.preventDefault();
     clearFieldError(totpField);
     errorBox.hidden = true;
