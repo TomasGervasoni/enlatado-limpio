@@ -89,7 +89,17 @@ requireAuth(appRoot, {
   }
 });
 
-function mountDuenoApp(user) {
+async function cargarModulosApagados() {
+  try {
+    const r = await fetch('/api/v1/modulos');
+    globalThis.__modulosOff = r.ok ? (await r.json()).desactivados || [] : [];
+  } catch {
+    globalThis.__modulosOff = [];
+  }
+}
+
+async function mountDuenoApp(user) {
+  await cargarModulosApagados();
   headerActions.innerHTML = '';
   renderUserMenu(headerActions, user);
 

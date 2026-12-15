@@ -163,6 +163,7 @@ if (args.Length > 0)
 
 app.UseAuthModule();
 app.MapHealthChecks("/health");
+app.MapGet("/api/v1/modulos", () => Results.Ok(new { desactivados = ModulosActivos.Desactivados(app.Configuration) })).AllowAnonymous();
 foreach (var module in Assembly.GetExecutingAssembly().GetTypes()
     .Where(type => !type.IsAbstract && !type.IsInterface && typeof(IEndpointModule).IsAssignableFrom(type))
     .Where(type => ModulosActivos.EstaActivo(type, app.Configuration)))
