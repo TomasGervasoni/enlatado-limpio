@@ -153,3 +153,30 @@ Verificación de la lista "🔴 BLOQUEA VENDER" del cierre de Fase 6i contra el 
 - Error handling por entorno (pendiente desde fase 5).
 - Rate limiting global + endpoints críticos (pendiente desde fase 5).
 - Actualizar dependencias vulnerables transitivas (Microsoft.Bcl.Cryptography, SQLitePCLRaw).
+
+---
+
+## Fase 7j — Tienda Online
+
+### Resueltos / Implementados
+
+1. **Catálogo público AllowAnonymous** (`PedidosModule`):
+   - `GET /catalogo`, `/catalogo/buscar`, `/catalogo/{id}` — sin auth, fallback sucursal 1 en dev.
+   - Incluye variantes con stock actual, talles/colores explícitos.
+
+2. **Preferencia MercadoPago para pedido** (`PedidosModule`):
+   - `POST /{id}/preferencia-mp` — crea preferencia Checkout Pro, devuelve init_point.
+   - Usa `ProcesadorPagoFactory` + `MercadoPagoProcesador` existente (p7c).
+   - BackUrls configurables vía `Frontend:BaseUrl` o mismo origen.
+
+3. **Frontend completo** (ver LOG.md para detalle):
+   - SPA hash-based, 5 páginas, carrito localStorage, checkout validado, páginas de vuelta.
+   - Tests Vitest: 47 nuevos (total 147).
+
+### Pendientes / Notas
+
+- CORS configurable (pendiente desde fase 5).
+- Account lockout por usuario (pendiente desde fase 5).
+- Error handling por entorno (pendiente desde fase 5).
+- Rate limiting global + endpoints críticos (pendiente desde fase 5).
+- Actualizar dependencias vulnerables transitivas (Microsoft.Bcl.Cryptography, SQLitePCLRaw).

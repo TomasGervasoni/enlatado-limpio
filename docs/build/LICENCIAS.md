@@ -23,6 +23,7 @@ Este documento registra las licencias de todas las dependencias externas usadas 
 | Argon2 | 1.3.x | MIT | Api (hash de contraseñas) |
 | Otp.NET | 1.3.x | MIT | Api (TOTP) |
 | MiniExcel | 1.35.0 | MIT | Api (importación Excel) |
+| Lib.Net.Http.WebPush | 3.0.1 | MIT | Api (Web Push VAPID - p7e) |
 | Testcontainers | 4.0.x | MIT | Tests (solo tests) |
 | xunit | 2.9.x | Apache-2.0 | Tests |
 | xunit.runner.visualstudio | 2.9.x | Apache-2.0 | Tests |
@@ -44,7 +45,11 @@ Este documento registra las licencias de todas las dependencias externas usadas 
 |---------|---------|----------|
 | vite | 6.x | MIT |
 | vitest | 2.x | MIT |
+| jsdom | 25.x | MIT |
 | @types/node | 22.x | MIT |
+| jsbarcode | 3.11.x | MIT |
+| @zxing/browser | 0.1.x | Apache-2.0 |
+| xlsx | 0.18.x | Apache-2.0 |
 
 ## Infraestructura / Docker
 

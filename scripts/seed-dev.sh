@@ -105,6 +105,208 @@ docker compose exec -T \
 
 echo -e "${GREEN}✓${NC} Sucursal 2 lista"
 
+# 3.5. Crear productos de ejemplo para sucursal 1 (admin) y sucursal 2 (vendedor)
+# Ropa: 2 productos con talles/colores y EAN-13 válidos
+# Mercado: 2 productos con EAN-13 válidos
+# Balanza: 1 producto con PLU
+echo -e "${BLUE}=== Creando productos de ejemplo ===${NC}"
+
+# Función para calcular dígito verificador GS1 (EAN-13)
+# Pesos 3,1,3,1... desde la DERECHA (sin incluir el dígito verificador)
+# (10 - (suma % 10)) % 10
+gs1_check_digit() {
+    local code12="$1"
+    local sum=0
+    local weight=1
+    # Recorrer de derecha a izquierda
+    for ((i=${#code12}-1; i>=0; i--)); do
+        digit=${code12:i:1}
+        if [[ $weight -eq 1 ]]; then
+            sum=$((sum + digit * 3))
+        else
+            sum=$((sum + digit * 1))
+        fi
+        weight=$((3 - weight))  # Alterna entre 1 y 3
+    done
+    echo $(( (10 - (sum % 10)) % 10 ))
+}
+
+# Generar EAN-13 internos (prefijo 29 + sucursal 2d + secuencia 8d + DV)
+# Para sucursal 1: 2901 + 00000001 + DV
+# Para sucursal 2: 2902 + 00000001 + DV
+
+# Productos para sucursal 1 (admin)
+echo -e "${YELLOW}→${NC} Creando productos para sucursal 1 (admin)..."
+
+# Ropa 1: Camisa - talles S,M,L / colores Azul,Blanco
+# EAN base: 290100000001 (sin DV)
+EAN_BASE="290100000001"
+DV=$(gs1_check_digit "$EAN_BASE")
+EAN_CAMISA="${EAN_BASE}${DV}"
+
+# Ropa 2: Pantalón - talles 32,34,36 / colores Negro,Beige
+EAN_BASE="290100000002"
+DV=$(gs1_check_digit "$EAN_BASE")
+EAN_PANTALON="${EAN_BASE}${DV}"
+
+# Mercado 1: Leche 1L
+EAN_BASE="290100000003"
+DV=$(gs1_check_digit "$EAN_BASE")
+EAN_LECHE="${EAN_BASE}${DV}"
+
+# Mercado 2: Pan lactal
+EAN_BASE="290100000004"
+DV=$(gs1_check_digit "$EAN_BASE")
+EAN_PAN="${EAN_BASE}${DV}"
+
+# Balanza: Manzanas (PLU 1234, prefijo balanza 20)
+# Formato balanza: 20 + PLU(5) + valor(5) + DV
+# PLU=01234 (5 dígitos), valor=01500 (1.500 kg con 3 decimales = 01500)
+# Total 12 dígitos: 200123401500
+EAN_BASE="200123401500"
+DV=$(gs1_check_digit "$EAN_BASE")
+EAN_MANZANAS="${EAN_BASE}${DV}"
+
+SQL_PRODUCTOS_SUC1=$(cat <<'SQLEOF'
+DO $$
+DECLARE
+    v_producto_id INTEGER;
+    v_variante_id INTEGER;
+BEGIN
+    -- Camisa (con variantes)
+    INSERT INTO "Productos" ("SucursalId", "Codigo", "Nombre", "Descripcion", "PrecioLista", "PrecioCosto", "StockActual", "StockMinimo", "Unidad", "TieneVariantes", "Activo", "Atributos", "AlicuotaIva", "Creado")
+    VALUES (1, 'CAMISA-001', 'Camisa Casual', 'Camisa de algodón 100%', 15000.00, 8000.00, 0, 2, 'Unidad', true, true, '{"codigoBarras": "2901000000015"}'::jsonb, 21.00, NOW())
+    RETURNING "Id" INTO v_producto_id;
+
+    -- Variantes Camisa: S-Azul, M-Azul, L-Azul, S-Blanco, M-Blanco, L-Blanco
+    INSERT INTO "Variantes" ("ProductoId", "Sku", "Nombre", "Atributos", "PrecioExtra", "StockActual", "StockMinimo", "Activa", "Talle", "Color", "CodigoBarras")
+    VALUES 
+    (v_producto_id, 'CAMISA-001-S-AZUL', 'Camisa S Azul', '{}'::jsonb, 0, 10, 2, true, 'S', 'Azul', NULL),
+    (v_producto_id, 'CAMISA-001-M-AZUL', 'Camisa M Azul', '{}'::jsonb, 0, 15, 2, true, 'M', 'Azul', NULL),
+    (v_producto_id, 'CAMISA-001-L-AZUL', 'Camisa L Azul', '{}'::jsonb, 0, 8, 2, true, 'L', 'Azul', NULL),
+    (v_producto_id, 'CAMISA-001-S-BLANCO', 'Camisa S Blanco', '{}'::jsonb, 0, 12, 2, true, 'S', 'Blanco', NULL),
+    (v_producto_id, 'CAMISA-001-M-BLANCO', 'Camisa M Blanco', '{}'::jsonb, 0, 10, 2, true, 'M', 'Blanco', NULL),
+    (v_producto_id, 'CAMISA-001-L-BLANCO', 'Camisa L Blanco', '{}'::jsonb, 0, 5, 2, true, 'L', 'Blanco', NULL);
+
+    -- Pantalón (con variantes)
+    INSERT INTO "Productos" ("SucursalId", "Codigo", "Nombre", "Descripcion", "PrecioLista", "PrecioCosto", "StockActual", "StockMinimo", "Unidad", "TieneVariantes", "Activo", "Atributos", "AlicuotaIva", "Creado")
+    VALUES (1, 'PANTALON-001', 'Pantalón Chino', 'Pantalón chino stretch', 22000.00, 12000.00, 0, 1, 'Unidad', true, true, '{"codigoBarras": "2901000000022"}'::jsonb, 21.00, NOW())
+    RETURNING "Id" INTO v_producto_id;
+
+    INSERT INTO "Variantes" ("ProductoId", "Sku", "Nombre", "Atributos", "PrecioExtra", "StockActual", "StockMinimo", "Activa", "Talle", "Color", "CodigoBarras")
+    VALUES 
+    (v_producto_id, 'PANTALON-001-32-NEGRO', 'Pantalón 32 Negro', '{}'::jsonb, 0, 8, 1, true, '32', 'Negro', NULL),
+    (v_producto_id, 'PANTALON-001-34-NEGRO', 'Pantalón 34 Negro', '{}'::jsonb, 0, 10, 1, true, '34', 'Negro', NULL),
+    (v_producto_id, 'PANTALON-001-36-NEGRO', 'Pantalón 36 Negro', '{}'::jsonb, 0, 5, 1, true, '36', 'Negro', NULL),
+    (v_producto_id, 'PANTALON-001-32-BEIGE', 'Pantalón 32 Beige', '{}'::jsonb, 0, 6, 1, true, '32', 'Beige', NULL),
+    (v_producto_id, 'PANTALON-001-34-BEIGE', 'Pantalón 34 Beige', '{}'::jsonb, 0, 8, 1, true, '34', 'Beige', NULL),
+    (v_producto_id, 'PANTALON-001-36-BEIGE', 'Pantalón 36 Beige', '{}'::jsonb, 0, 4, 1, true, '36', 'Beige', NULL);
+
+    -- Leche 1L (sin variantes, producto de mercado)
+    INSERT INTO "Productos" ("SucursalId", "Codigo", "Nombre", "Descripcion", "PrecioLista", "PrecioCosto", "StockActual", "StockMinimo", "Unidad", "TieneVariantes", "Activo", "Atributos", "AlicuotaIva", "Creado")
+    VALUES (1, 'LECHE-001', 'Leche Entera 1L', 'Leche entera larga vida 1 litro', 1200.00, 800.00, 50, 10, 'Unidad', false, true, '{"codigoBarras": "2901000000039"}'::jsonb, 10.50, NOW());
+
+    -- Pan Lactal (sin variantes, producto de mercado)
+    INSERT INTO "Productos" ("SucursalId", "Codigo", "Nombre", "Descripcion", "PrecioLista", "PrecioCosto", "StockActual", "StockMinimo", "Unidad", "TieneVariantes", "Activo", "Atributos", "AlicuotaIva", "Creado")
+    VALUES (1, 'PAN-001', 'Pan Lactal 500g', 'Pan lactal blanco 500g', 900.00, 500.00, 30, 5, 'Unidad', false, true, '{"codigoBarras": "2901000000046"}'::jsonb, 10.50, NOW());
+
+    -- Manzanas (producto de balanza, se vende por peso)
+    INSERT INTO "Productos" ("SucursalId", "Codigo", "Nombre", "Descripcion", "PrecioLista", "PrecioCosto", "StockActual", "StockMinimo", "Unidad", "TieneVariantes", "Activo", "Atributos", "AlicuotaIva", "Creado")
+    VALUES (1, 'MANZANA-001', 'Manzanas Rojas', 'Manzanas rojas por kg', 2500.00, 1500.00, 100.000, 10.000, 'Kilogramo', false, true, '{"pluBalanza": "1234", "esBalanza": true}'::jsonb, 10.50, NOW());
+END $$;
+SQLEOF
+)
+
+echo "Ejecutando SQL para sucursal 1..."
+docker compose exec -T \
+    -e PGPASSWORD="$DB_PASSWORD" \
+    postgres \
+    psql -U enlatado -d enlatado -v ON_ERROR_STOP=1 -c "$SQL_PRODUCTOS_SUC1"
+
+echo -e "${GREEN}✓${NC} Productos sucursal 1 creados"
+
+# Productos para sucursal 2 (vendedor) - mismos productos pero códigos distintos
+echo -e "${YELLOW}→${NC} Creando productos para sucursal 2 (vendedor)..."
+
+# Precalcular EANs para sucursal 2 (prefijo 2902)
+# 290200000001 -> DV=0 (suma= 3*1+1*0+3*0+1*0+3*0+1*0+3*0+1*0+3*0+1*0+3*2+1*9 = 3+0+0+0+0+0+0+0+0+0+6+9=18, 10-8=2? No wait)
+# Let me just use the gs1_check_digit function
+EAN_BASE="290200000001"
+DV=$(gs1_check_digit "$EAN_BASE")
+EAN_CAMISA_2="${EAN_BASE}${DV}"
+
+EAN_BASE="290200000002"
+DV=$(gs1_check_digit "$EAN_BASE")
+EAN_PANTALON_2="${EAN_BASE}${DV}"
+
+EAN_BASE="290200000003"
+DV=$(gs1_check_digit "$EAN_BASE")
+EAN_LECHE_2="${EAN_BASE}${DV}"
+
+EAN_BASE="290200000004"
+DV=$(gs1_check_digit "$EAN_BASE")
+EAN_PAN_2="${EAN_BASE}${DV}"
+
+EAN_BASE="200123401500"
+DV=$(gs1_check_digit "$EAN_BASE")
+EAN_MANZANAS_2="${EAN_BASE}${DV}"
+
+SQL_PRODUCTOS_SUC2=$(cat <<'SQLEOF'
+DO $$
+DECLARE
+    v_producto_id INTEGER;
+BEGIN
+    -- Camisa (con variantes)
+    INSERT INTO "Productos" ("SucursalId", "Codigo", "Nombre", "Descripcion", "PrecioLista", "PrecioCosto", "StockActual", "StockMinimo", "Unidad", "TieneVariantes", "Activo", "Atributos", "AlicuotaIva", "Creado")
+    VALUES (2, 'CAMISA-001', 'Camisa Casual', 'Camisa de algodón 100%', 15000.00, 8000.00, 0, 2, 'Unidad', true, true, '{"codigoBarras": "2902000000012"}'::jsonb, 21.00, NOW())
+    RETURNING "Id" INTO v_producto_id;
+
+    INSERT INTO "Variantes" ("ProductoId", "Sku", "Nombre", "Atributos", "PrecioExtra", "StockActual", "StockMinimo", "Activa", "Talle", "Color", "CodigoBarras")
+    VALUES 
+    (v_producto_id, 'CAMISA-001-S-AZUL', 'Camisa S Azul', '{}'::jsonb, 0, 5, 2, true, 'S', 'Azul', NULL),
+    (v_producto_id, 'CAMISA-001-M-AZUL', 'Camisa M Azul', '{}'::jsonb, 0, 8, 2, true, 'M', 'Azul', NULL),
+    (v_producto_id, 'CAMISA-001-L-AZUL', 'Camisa L Azul', '{}'::jsonb, 0, 3, 2, true, 'L', 'Azul', NULL),
+    (v_producto_id, 'CAMISA-001-S-BLANCO', 'Camisa S Blanco', '{}'::jsonb, 0, 6, 2, true, 'S', 'Blanco', NULL),
+    (v_producto_id, 'CAMISA-001-M-BLANCO', 'Camisa M Blanco', '{}'::jsonb, 0, 4, 2, true, 'M', 'Blanco', NULL),
+    (v_producto_id, 'CAMISA-001-L-BLANCO', 'Camisa L Blanco', '{}'::jsonb, 0, 2, 2, true, 'L', 'Blanco', NULL);
+
+    -- Pantalón
+    INSERT INTO "Productos" ("SucursalId", "Codigo", "Nombre", "Descripcion", "PrecioLista", "PrecioCosto", "StockActual", "StockMinimo", "Unidad", "TieneVariantes", "Activo", "Atributos", "AlicuotaIva", "Creado")
+    VALUES (2, 'PANTALON-001', 'Pantalón Chino', 'Pantalón chino stretch', 22000.00, 12000.00, 0, 1, 'Unidad', true, true, '{"codigoBarras": "2902000000029"}'::jsonb, 21.00, NOW())
+    RETURNING "Id" INTO v_producto_id;
+
+    INSERT INTO "Variantes" ("ProductoId", "Sku", "Nombre", "Atributos", "PrecioExtra", "StockActual", "StockMinimo", "Activa", "Talle", "Color", "CodigoBarras")
+    VALUES 
+    (v_producto_id, 'PANTALON-001-32-NEGRO', 'Pantalón 32 Negro', '{}'::jsonb, 0, 4, 1, true, '32', 'Negro', NULL),
+    (v_producto_id, 'PANTALON-001-34-NEGRO', 'Pantalón 34 Negro', '{}'::jsonb, 0, 5, 1, true, '34', 'Negro', NULL),
+    (v_producto_id, 'PANTALON-001-36-NEGRO', 'Pantalón 36 Negro', '{}'::jsonb, 0, 2, 1, true, '36', 'Negro', NULL),
+    (v_producto_id, 'PANTALON-001-32-BEIGE', 'Pantalón 32 Beige', '{}'::jsonb, 0, 3, 1, true, '32', 'Beige', NULL),
+    (v_producto_id, 'PANTALON-001-34-BEIGE', 'Pantalón 34 Beige', '{}'::jsonb, 0, 4, 1, true, '34', 'Beige', NULL),
+    (v_producto_id, 'PANTALON-001-36-BEIGE', 'Pantalón 36 Beige', '{}'::jsonb, 0, 1, 1, true, '36', 'Beige', NULL);
+
+    -- Leche 1L
+    INSERT INTO "Productos" ("SucursalId", "Codigo", "Nombre", "Descripcion", "PrecioLista", "PrecioCosto", "StockActual", "StockMinimo", "Unidad", "TieneVariantes", "Activo", "Atributos", "AlicuotaIva", "Creado")
+    VALUES (2, 'LECHE-001', 'Leche Entera 1L', 'Leche entera larga vida 1 litro', 1200.00, 800.00, 25, 10, 'Unidad', false, true, '{"codigoBarras": "2902000000036"}'::jsonb, 10.50, NOW());
+
+    -- Pan Lactal
+    INSERT INTO "Productos" ("SucursalId", "Codigo", "Nombre", "Descripcion", "PrecioLista", "PrecioCosto", "StockActual", "StockMinimo", "Unidad", "TieneVariantes", "Activo", "Atributos", "AlicuotaIva", "Creado")
+    VALUES (2, 'PAN-001', 'Pan Lactal 500g', 'Pan lactal blanco 500g', 900.00, 500.00, 15, 5, 'Unidad', false, true, '{"codigoBarras": "2902000000043"}'::jsonb, 10.50, NOW());
+
+    -- Manzanas (balanza)
+    INSERT INTO "Productos" ("SucursalId", "Codigo", "Nombre", "Descripcion", "PrecioLista", "PrecioCosto", "StockActual", "StockMinimo", "Unidad", "TieneVariantes", "Activo", "Atributos", "AlicuotaIva", "Creado")
+    VALUES (2, 'MANZANA-001', 'Manzanas Rojas', 'Manzanas rojas por kg', 2500.00, 1500.00, 50.000, 10.000, 'Kilogramo', false, true, '{"pluBalanza": "1234", "esBalanza": true}'::jsonb, 10.50, NOW());
+END $$;
+SQLEOF
+)
+
+echo "Ejecutando SQL para sucursal 2..."
+docker compose exec -T \
+    -e PGPASSWORD="$DB_PASSWORD" \
+    postgres \
+    psql -U enlatado -d enlatado -v ON_ERROR_STOP=1 -c "$SQL_PRODUCTOS_SUC2"
+
+echo -e "${GREEN}✓${NC} Productos sucursal 2 creados"
+
 # 4. Crear usuario vendedor en sucursal 2 usando el comando CLI crear-usuario
 echo -e "${BLUE}=== Creando usuario vendedor en sucursal 2 ===${NC}"
 

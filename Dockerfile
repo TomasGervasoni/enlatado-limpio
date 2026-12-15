@@ -1,9 +1,28 @@
-# Dockerfile multi-stage para API ASP.NET Core 11 (net11.0)
-# Se ubica en la raíz del repo y compila src/Api
+# Dockerfile multi-stage para API ASP.NET Core 11 (net11.0) + Frontend Vite
+# Se ubica en la raíz del repo y compila src/Api + src/Web
 # Imagen final non-root, alpine, lista para producción
 
 # =============================================================================
-# STAGE 1: Build (SDK)
+# STAGE 1: Build Frontend (Node.js 22 Alpine)
+# =============================================================================
+FROM node:22-alpine AS frontend-build
+
+WORKDIR /src/Web
+
+# Copiar package.json y package-lock.json primero para cache de dependencias
+COPY ["src/Web/package.json", "src/Web/package-lock.json*", "./"]
+
+# Instalar dependencias (npm ci para build reproducibles)
+RUN npm ci --prefer-offline --no-audit --no-fund
+
+# Copiar código fuente del frontend
+COPY ["src/Web/", "./"]
+
+# Build de producción: genera archivos en src/Api/wwwroot (configurado en vite.config.js)
+RUN npm run build
+
+# =============================================================================
+# STAGE 2: Build API (SDK)
 # =============================================================================
 FROM mcr.microsoft.com/dotnet/sdk:11.0-alpine AS build
 
@@ -26,6 +45,9 @@ RUN dotnet restore "src/Api/Api.csproj" -r linux-musl-x64
 # Copiar todo el código fuente
 COPY ["src/", "src/"]
 
+# Copiar wwwroot generado por frontend-build (stage 1)
+COPY --from=frontend-build /src/Api/wwwroot ./src/Api/wwwroot
+
 # Publicar la API en modo Release, single-file false, ReadyToRun, Trim partial
 # -r linux-musl-x64 para publicar para Alpine (musl)
 # Dejamos que publish haga su propio restore para asegurar assets correctos
@@ -39,7 +61,7 @@ RUN dotnet publish "src/Api/Api.csproj" \
     -p:Version=${VERSION}
 
 # =============================================================================
-# STAGE 2: Runtime (ASP.NET Core runtime only, non-root)
+# STAGE 3: Runtime (ASP.NET Core runtime only, non-root)
 # =============================================================================
 FROM mcr.microsoft.com/dotnet/aspnet:11.0-alpine AS final
 

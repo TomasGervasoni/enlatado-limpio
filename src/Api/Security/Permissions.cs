@@ -20,7 +20,7 @@ public static class Permisos
         RolTipo.SuperAdmin => Enum.GetNames<Permiso>(),
         RolTipo.Admin => Enum.GetNames<Permiso>().Where(x => !x.StartsWith("Config_Integraciones", StringComparison.Ordinal)).ToArray(),
         RolTipo.Vendedor => ["Ventas_Crear", "Ventas_Leer", "Ventas_Anular", "Ventas_Facturar", "Clientes_Leer", "Productos_Leer", "Pagos_Crear", "Pagos_Leer"],
-        RolTipo.Cajero => ["Ventas_Crear", "Ventas_Leer", "Ventas_Anular", "Ventas_Facturar", "Clientes_Leer", "Clientes_Crear", "Clientes_Actualizar", "Cajas_Abrir", "Cajas_Cerrar", "Cajas_Arquear", "Cajas_Ver", "Pagos_Crear", "Pagos_Leer", "Pagos_Reconciliar"],
+        RolTipo.Cajero => ["Ventas_Crear", "Ventas_Leer", "Ventas_Anular", "Ventas_Facturar", "Clientes_Leer", "Clientes_Crear", "Clientes_Actualizar", "Cajas_Abrir", "Cajas_Cerrar", "Cajas_Arquear", "Cajas_Ver", "Pagos_Crear", "Pagos_Leer", "Pagos_Reconciliar", "Productos_Leer"],
         RolTipo.Contador => ["Reportes_Ver", "Reportes_Exportar", "Facturacion_Emitir", "Facturacion_Ver", "Facturacion_Anular", "Compras_Leer", "Pagos_Leer", "Pagos_Reconciliar", "Clientes_Leer"],
         _ => []
     };

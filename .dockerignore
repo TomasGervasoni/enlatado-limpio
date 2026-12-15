@@ -1,5 +1,5 @@
-# .dockerignore — Qué NO copiar al contexto de build de Docker
-# Reduce tamaño del contexto, acelera build, evita filtrar secretos
+﻿# .dockerignore ÔÇö Qu├® NO copiar al contexto de build de Docker
+# Reduce tama├▒o del contexto, acelera build, evita filtrar secretos
 
 # =============================================================================
 # Control de versiones y CI/CD
@@ -11,7 +11,7 @@
 .gitmodules
 
 # =============================================================================
-# Archivos de configuración local / secretos (NUNCA en imagen)
+# Archivos de configuraci├│n local / secretos (NUNCA en imagen)
 # =============================================================================
 .env
 .env.*
@@ -41,7 +41,7 @@ ehthumbs.db
 Desktop.ini
 
 # =============================================================================
-# Documentación y specs (no necesarios para runtime)
+# Documentaci├│n y specs (no necesarios para runtime)
 # =============================================================================
 docs/
 spec/
@@ -140,7 +140,7 @@ docker/*.tar
 docker/*.tgz
 
 # =============================================================================
-# Archivos grandes / binarios que no son código
+# Archivos grandes / binarios que no son c├│digo
 # =============================================================================
 *.zip
 *.tar
@@ -162,3 +162,15 @@ localhost.pfx
 *.pfx
 localhost.crt
 localhost.key
+
+# Nuevo frontend en src/Web (Vite + PWA)
+src/Web/node_modules/
+src/Web/dist/
+src/Web/.vite/
+src/Web/coverage/
+src/Web/.vitest/
+src/Web/*.tsbuildinfo
+# src/Web/package-lock.json  (necesario para npm ci en Docker)
+
+# wwwroot GENERADO por Vite build (se crea en container, no copiar)
+src/Api/wwwroot/

@@ -236,8 +236,7 @@ Authorization: Bearer {{token}}
 # ============================================================
 # 19. AISLAMIENTO: LOGIN VENDEDOR SUCURSAL 2
 # ============================================================
-### Login vendedor sucursal 2 (generado por seed-dev.sh workaround)
-# PRIMERO: creá sucursal 2 + vendedor con los workarounds del manual
+### Login vendedor sucursal 2 (generado por seed-dev.sh)
 POST {{baseUrl}}/auth/login
 Content-Type: application/json
 
@@ -249,41 +248,21 @@ Content-Type: application/json
 # ============================================================
 # 20. AISLAMIENTO: LISTAR PRODUCTOS COMO VENDEDOR SUCURSAL 2
 # ============================================================
-### DEBE VER ARRAY VACÍO (productos de sucursal 1 no se ven por RLS)
+### DEBE VER SOLO PRODUCTOS DE SUCURSAL 2 (aislamiento RLS funcionando)
 # Actualizá @token con el accessToken del login vendedor antes de enviar
 GET {{baseUrl}}/productos?page=1&pageSize=20
 Authorization: Bearer {{token}}
 
 # ============================================================
-# 21. AISLAMIENTO: CREAR PRODUCTO COMO VENDEDOR SUCURSAL 2
-# ============================================================
-### ⚠️ DEVUELVE 403 FORBIDDEN - El rol Vendedor NO tiene policy productos.editar
-### Solo Admin puede crear productos. Ver Permissions.cs
-POST {{baseUrl}}/productos
-Content-Type: application/json
-Authorization: Bearer {{token}}
-
-{
-  "codigo": "PROD-S2-001",
-  "nombre": "Producto Sucursal 2",
-  "precioLista": 2000.00,
-  "precioCosto": 1200.00,
-  "stockActual": 50,
-  "stockMinimo": 5,
-  "unidad": "Unidad",
-  "tieneVariantes": false
-}
-
-# ============================================================
-# 22. AISLAMIENTO: VOLVER A ADMIN Y VERIFICAR QUE NO VE PRODUCTO S2
+# 21. AISLAMIENTO: VOLVER A ADMIN Y VERIFICAR QUE NO VE PRODUCTO S2
 # ============================================================
 ### Login admin de nuevo (con 2FA), actualizá @token, después:
 GET {{baseUrl}}/productos?page=1&pageSize=20
 Authorization: Bearer {{token}}
-# DEBE VER SOLO PRODUCTOS DE SUCURSAL 1 (NO el "PROD-S2-001" si se creó vía SQL en sucursal 2)
+# DEBE VER SOLO PRODUCTOS DE SUCURSAL 1
 
 # ============================================================
-# 23. CLIENTES: CREAR CLIENTE (requiere policy clientes.editar)
+# 22. CLIENTES: CREAR CLIENTE (requiere policy clientes.editar)
 # ============================================================
 ### Crear cliente
 POST {{baseUrl}}/clientes
@@ -299,14 +278,14 @@ Authorization: Bearer {{token}}
 }
 
 # ============================================================
-# 24. CLIENTES: BUSCAR PARA POS (requiere policy clientes.ver)
+# 23. CLIENTES: BUSCAR PARA POS (requiere policy clientes.ver)
 # ============================================================
 ### Búsqueda rápida para POS
 GET {{baseUrl}}/clientes/buscar?q=Cliente
 Authorization: Bearer {{token}}
 
 # ============================================================
-# 25. COMPRAS: CREAR PROVEEDOR (requiere policy compras.editar)
+# 24. COMPRAS: CREAR PROVEEDOR (requiere policy compras.editar)
 # ============================================================
 ### Crear proveedor
 POST {{baseUrl}}/proveedores
@@ -323,7 +302,7 @@ Authorization: Bearer {{token}}
 }
 
 # ============================================================
-# 26. COMPRAS: CREAR ORDEN DE COMPRA (requiere policy compras.editar)
+# 25. COMPRAS: CREAR ORDEN DE COMPRA (requiere policy compras.editar)
 # ============================================================
 ### Crear orden de compra (cambia proveedorId y productoId por reales)
 POST {{baseUrl}}/compras
@@ -343,7 +322,7 @@ Authorization: Bearer {{token}}
 }
 
 # ============================================================
-# 27. ARCA: ENDPOINTS (requiere policy arca.config / facturacion.ver)
+# 26. ARCA: ENDPOINTS (requiere policy arca.config / facturacion.ver)
 # ============================================================
 ### Ver parámetros ARCA configurados (dummy en dev)
 GET {{baseUrl}}/arca/parametros
@@ -362,7 +341,7 @@ GET {{baseUrl}}/arca/parametros/tipos-iva
 Authorization: Bearer {{token}}
 
 # ============================================================
-# 28. PAGOS MERCADOPAGO: CREAR PREFERENCIA (requiere policy pagos.crear)
+# 27. PAGOS MERCADOPAGO: CREAR PREFERENCIA (requiere policy pagos.crear)
 # ============================================================
 ### Crear preferencia Checkout Pro (devuelve 503 en dev sin credenciales reales)
 POST {{baseUrl}}/pagos/mercadopago/preferencia
@@ -378,7 +357,7 @@ Authorization: Bearer {{token}}
 }
 
 # ============================================================
-# 29. PAGOS: GENERAR QR (requiere policy pagos.crear)
+# 28. PAGOS: GENERAR QR (requiere policy pagos.crear)
 # ============================================================
 ### Generar QR MercadoPago (devuelve 503 en dev)
 POST {{baseUrl}}/pagos/qr
@@ -394,14 +373,212 @@ Authorization: Bearer {{token}}
 }
 
 # ============================================================
-# 30. PAGOS: RECONCILIACIÓN (requiere policy pagos.reconciliar)
+# 29. PAGOS: RECONCILIACIÓN (requiere policy pagos.reconciliar)
 # ============================================================
 ### Reconciliación de pagos pendientes (últimos 30 min por defecto)
 GET {{baseUrl}}/pagos/reconciliacion?minutosAntiguedad=30
 Authorization: Bearer {{token}}
 
 # ============================================================
-# VARIABLES PARA COPIAR/PEGAR RÁPIDO (actualizá después de cada login)
+# 30. FASE 7 - SCAN / CÓDIGOS DE BARRAS (requiere policy productos.ver)
+# ============================================================
+### Escanear variante: EAN-13 de Camisa M Azul sucursal 1 (2901000000015)
+# Cambia el código por el real de tu variante (ver seed-dev.sh)
+GET {{baseUrl}}/scan/2901000000015
+Authorization: Bearer {{token}}
+
+### Escanear variante sucursal 2 (2902000000012) - como vendedor S2
+# Primero logueate como vendedor (request 19), actualizá @token, después:
+GET {{baseUrl}}/scan/2902000000012
+Authorization: Bearer {{token}}
+
+### Escanear producto de BALANZA: Manzanas 1.500 kg (código 2001234015004)
+# Formato balanza: 20 + PLU(5) + peso(5) + DV = 200123401500 + 4 = 2001234015004
+GET {{baseUrl}}/scan/2001234015004
+Authorization: Bearer {{token}}
+
+### Código inexistente (debe dar 404)
+GET {{baseUrl}}/scan/9999999999999
+Authorization: Bearer {{token}}
+
+# ============================================================
+# 31. FASE 7 - ETIQUETAS (requiere policy productos.ver)
+# ============================================================
+### Obtener datos para imprimir etiquetas (varianteIds CSV, copias)
+# Cambia varianteIds por IDs reales de tus variantes
+GET {{baseUrl}}/etiquetas?varianteIds=1,2,3&copias=2
+Authorization: Bearer {{token}}
+
+# También disponible en /api/v1/scan/etiquetas (misma funcionalidad)
+GET {{baseUrl}}/scan/etiquetas?varianteIds=1,2,3&copias=2
+Authorization: Bearer {{token}}
+
+# ============================================================
+# 32. FASE 7 - PEDIDOS ONLINE / CATÁLOGO PÚBLICO (AllowAnonymous)
+# ============================================================
+### Listar catálogo público (paginado, búsqueda) - SIN AUTH
+GET {{baseUrl}}/pedidos/catalogo?page=1&pageSize=20
+
+### Buscar catálogo (autocomplete) - SIN AUTH
+GET {{baseUrl}}/pedidos/catalogo/buscar?q=Camisa&limite=10
+
+### Detalle producto catálogo (con variantes y stock) - SIN AUTH
+# Cambia ID por el real
+GET {{baseUrl}}/pedidos/catalogo/1
+
+# ============================================================
+# 33. FASE 7 - CHECKOUT ONLINE CON RESERVA 15 MIN (AllowAnonymous)
+# ============================================================
+### Iniciar checkout (crea Pedido Pendiente + ReservaStock Activa 15 min)
+# Cambia productoId/varianteId por IDs reales de tu sucursal
+POST {{baseUrl}}/pedidos/checkout
+Content-Type: application/json
+
+{
+  "items": [
+    {
+      "productoId": 1,
+      "cantidad": 1,
+      "precioUnitario": 15000.00,
+      "varianteId": 2
+    }
+  ],
+  "clienteId": null,
+  "referenciaPago": "web-checkout-1"
+}
+
+# Respuesta esperada: 200 OK con { pedidoId, reservas[], venceUtc, total }
+# El stock se descuenta INMEDIATAMENTE (movimiento ReservaOnline)
+# La reserva vence en 15 minutos (BackgroundService la libera si no se paga)
+
+### Consultar estado del pedido (AllowAnonymous)
+# Cambia ID por el pedidoId que devolvió el checkout
+GET {{baseUrl}}/pedidos/1
+
+### Cancelar pedido (libera reservas) - AllowAnonymous
+POST {{baseUrl}}/pedidos/1/cancelar
+
+# ============================================================
+# 34. FASE 7 - MERCADOPAGO PREFERENCIA PARA PEDIDO (AllowAnonymous)
+# ============================================================
+### Crear preferencia MP para pedido (devuelve init_point para redirigir)
+# Cambia ID por el pedidoId real
+POST {{baseUrl}}/pedidos/1/preferencia-mp
+Content-Type: application/json
+Authorization: Bearer {{token}}
+# En dev sin credenciales reales → 503 "MercadoPago no configurado"
+
+# ============================================================
+# 35. FASE 7 - WEBHOOK MERCADOPAGO (público, valida firma HMAC)
+# ============================================================
+### Simular webhook MP (firma dummy - en dev usa TEST_WEBHOOK_SECRET)
+# En producción: MP manda POST a /api/v1/pagos/webhook con header x-signature
+POST {{baseUrl}}/pagos/webhook
+Content-Type: application/json
+# Header requerido en prod: x-signature: v1=xxx,v2=xxx
+# Body ejemplo (type=payment, data.id=payment_id):
+{
+  "action": "payment.updated",
+  "api_version": "v1",
+  "data": { "id": "123456789" },
+  "date_created": "2026-12-14T10:00:00Z",
+  "id": 123456789,
+  "live_mode": false,
+  "type": "payment",
+  "user_id": "123456789"
+}
+
+# ============================================================
+# 36. FASE 7 - CAMBIO DE TALLE (requiere policy ventas.crear o admin)
+# ============================================================
+### Cambio de talle: devuelve variante vendida + entrega otra del mismo producto
+# Cambia IDs por los reales de tu venta y variantes
+POST {{baseUrl}}/cambios-talle
+Content-Type: application/json
+Authorization: Bearer {{token}}
+
+{
+  "ventaId": 1,
+  "varianteDevueltaId": 2,
+  "varianteNuevaId": 3,
+  "motivo": "Cliente quiere talle L en vez de M"
+}
+
+# Stock: devuelta +1, nueva -1, MovimientosStock tipo Cambio registrados
+
+# ============================================================
+# 37. FASE 7 - CONTEO FÍSICO CON AJUSTE (requiere policy productos.editar)
+# ============================================================
+### Ajuste de stock por conteo físico (motivo obligatorio)
+# Cambia productoId por real. cantidad: +positivo = sobra, -negativo = falta
+POST {{baseUrl}}/productos/ajuste-stock
+Content-Type: application/json
+Authorization: Bearer {{token}}
+
+{
+  "productoId": 1,
+  "cantidad": 2,
+  "motivo": "InventarioInicial",
+  "varianteId": 2
+}
+
+# Motivos válidos: InventarioInicial, RecepcionCompra, DevolucionCliente, AjusteManual, Merma, TransferenciaEntrada, TransferenciaSalida
+# Crea MovimientoStock tipo ConteoFisico/Ajuste con StockResultante correcto
+
+# ============================================================
+# 38. FASE 7 - NOTIFICACIONES PUSH / VAPID (AllowAnonymous para public key)
+# ============================================================
+### Obtener clave pública VAPID (para que el frontend se suscriba) - SIN AUTH
+GET {{baseUrl}}/notificaciones/vapid-public-key
+
+### Suscribirse a push (requiere auth) - PEGÁ endpoint, p256dh, auth del navegador
+POST {{baseUrl}}/notificaciones/suscribir
+Content-Type: application/json
+Authorization: Bearer {{token}}
+
+{
+  "endpoint": "https://fcm.googleapis.com/fcm/send/...",
+  "p256dh": "BEl62iUYg...",
+  "auth": "xS03Fi5Er..."
+}
+
+### Desuscribirse (requiere auth) - PEGÁ el endpoint como query param
+DELETE {{baseUrl}}/notificaciones/desuscribir?endpoint=https://fcm.googleapis.com/fcm/send/...
+Authorization: Bearer {{token}}
+
+### Listar alertas no leídas (solo Admin/SuperAdmin)
+GET {{baseUrl}}/notificaciones/alertas
+Authorization: Bearer {{token}}
+
+### Marcar alerta como leída (solo Admin/SuperAdmin)
+POST {{baseUrl}}/notificaciones/alertas/1/leer
+Authorization: Bearer {{token}}
+
+# ============================================================
+# 39. FASE 7 - REPORTES ADICIONALES (requiere policy reportes.ver)
+# ============================================================
+### Productos más vendidos
+GET {{baseUrl}}/reportes/mas-vendidos?desde=2026-11-13&hasta=2026-12-13&limite=10
+Authorization: Bearer {{token}}
+
+### Stock valorizado (costo * stock actual)
+GET {{baseUrl}}/reportes/stock-valorizado
+Authorization: Bearer {{token}}
+
+### Productos sin movimiento (últimos 90 días por defecto)
+GET {{baseUrl}}/reportes/sin-movimiento?dias=90
+Authorization: Bearer {{token}}
+
+### Ventas por medio de pago
+GET {{baseUrl}}/reportes/ventas-medios-pago?desde=2026-12-01&hasta=2026-12-13
+Authorization: Bearer {{token}}
+
+### Ventas por vendedor
+GET {{baseUrl}}/reportes/ventas-vendedores?desde=2026-12-01&hasta=2026-12-13
+Authorization: Bearer {{token}}
+
+# ============================================================
+# 40. VARIABLES PARA COPIAR/PEGAR RÁPIDO (actualizá después de cada login)
 # ============================================================
 # @token = eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9...
 # @refreshToken = opq_abcdef123456...

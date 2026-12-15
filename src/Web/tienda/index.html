@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="es-AR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="application-name" content="Tienda">
+  <meta name="description" content="Catálogo y ventas online - Tienda">
+  <meta name="theme-color" content="#2563eb" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1e3a5f" media="(prefers-color-scheme: dark)">
+  <title>Tienda</title>
+  
+  <!-- PWA Manifest -->
+  <link rel="manifest" href="/tienda/manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="/shared/assets/logo.svg">
+  <link rel="apple-touch-icon" href="/shared/assets/icon-192.png">
+  
+  <!-- Theme CSS (variables de marca) -->
+  <link rel="stylesheet" href="/shared/theme.css">
+  
+  <!-- Estilos específicos de Tienda -->
+  <link rel="stylesheet" href="/tienda/tienda.css">
+</head>
+<body>
+  <a href="#main" class="skip-link">Saltar al contenido principal</a>
+  
+  <!-- Header fijo -->
+  <header class="app-header" role="banner">
+    <div class="header-content">
+      <a href="/" class="header-brand" aria-label="Tienda - Inicio">
+        <img src="/shared/assets/logo.svg" alt="" class="header-logo" data-brand-logo>
+        <span class="header-title">Tienda</span>
+      </a>
+      <div class="header-actions" id="headerActions"></div>
+    </div>
+  </header>
+  
+  <!-- Contenido principal -->
+  <main id="main" class="app-main" role="main">
+    <div id="app-root" class="page-enter"></div>
+  </main>
+  
+  <!-- Footer -->
+  <footer class="app-footer" role="contentinfo">
+    <p>&copy; <span id="year"></span> Ecommerce Enlatado. Todos los derechos reservados.</p>
+  </footer>
+  
+  <!-- Service Worker Registration -->
+  <script>
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/tienda/sw.js', { scope: '/tienda/' })
+        .then(reg => console.log('[Tienda] SW registrado:', reg.scope))
+        .catch(err => console.error('[Tienda] SW error:', err));
+    }
+  </script>
+  
+  <!-- Entry Point -->
+  <script type="module" src="/tienda/main.js"></script>
+</body>
+</html>

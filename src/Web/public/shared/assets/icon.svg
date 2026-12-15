@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <!-- Placeholder icon - REEMPLAZAR con iconos PNG reales generados desde el logo -->
+  <!-- Tamaños necesarios: 72, 96, 128, 144, 152, 192, 384, 512 -->
+  <!-- Generar con: npx pwa-asset-generator logo.svg public/shared/assets/ -->
+  <rect width="512" height="512" rx="96" fill="#2563eb"/>
+  <path d="M128 160h256M128 256h192M128 352h128" stroke="white" stroke-width="24" stroke-linecap="round"/>
+  <circle cx="384" cy="384" r="80" fill="white" fill-opacity="0.2"/>
+  <path d="M352 384l24 24 48-48" stroke="white" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -1,3 +1,4 @@
+using Ecommerce.Api.Services.Notificaciones;
 using Ecommerce.Data;
 using Ecommerce.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -5,6 +6,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Npgsql;
+using System.Collections.Concurrent;
 using System.IO;
 
 namespace Ecommerce.Api.Services.Stock;
@@ -20,6 +22,11 @@ public sealed class StockOptions
     /// Minutos de vigencia de una reserva de stock online (default 15).
     /// </summary>
     public int MinutosReserva { get; init; } = 15;
+    
+    /// <summary>
+    /// Habilitar notificaciones de stock mínimo (default true).
+    /// </summary>
+    public bool NotificarStockMinimo { get; init; } = true;
 }
 
 /// <summary>
@@ -32,18 +39,32 @@ public sealed class StockOptions
 /// - Crear reserva: AplicarAsync(tipo=ReservaOnline, cantidad negativa) + crear ReservaStock(Estado=Activa, VenceUtc=now+MinutosReserva)
 /// - Confirmar reserva (pago aprobado): Cambiar movimiento a Venta, ReservaStock.Estado=Confirmada
 /// - Liberar reserva (vencida/cancelada): AplicarAsync(tipo=LiberacionReserva, cantidad positiva) + ReservaStock.Estado=Liberada
+/// 
+/// NOTIFICACIONES STOCK MÍNIMO (p7e): Dispara UNA vez por cruce cuando stock baja A StockMinimo.
+/// Usa caché en memoria (HashSet) por instancia; en multi-instancia puede duplicar (aceptable).
 /// </summary>
 public sealed class StockService
 {
     private readonly AppDbContext _db;
     private readonly ILogger<StockService> _logger;
     private readonly StockOptions _options;
+    private readonly NotificationService _notifications;
+    
+    // Caché en memoria para evitar notificaciones duplicadas de stock mínimo por instancia.
+    // Key: "productoId:varianteId" (varianteId=0 si es producto sin variantes).
+    // Se limpia cuando el stock vuelve a subir por encima del mínimo (Ingreso, Devolución, etc.).
+    private static readonly ConcurrentDictionary<string, bool> _stockMinimoNotificado = new();
 
-    public StockService(AppDbContext db, ILogger<StockService> logger, IOptions<StockOptions> options)
+    public StockService(
+        AppDbContext db, 
+        ILogger<StockService> logger, 
+        IOptions<StockOptions> options,
+        NotificationService notifications)
     {
         _db = db;
         _logger = logger;
         _options = options.Value;
+        _notifications = notifications;
     }
 
     /// <summary>
@@ -142,6 +163,17 @@ public sealed class StockService
 
         _logger.LogInformation("Stock aplicado: Producto={ProductoId}, Variante={VarianteId}, Cantidad={Cantidad}, Tipo={Tipo}, StockResultante={StockResultante}, Usuario={UsuarioId}",
             productoId, varianteId, cantidad, tipo, stockResultante, movimiento.UsuarioId);
+
+        // Verificar cruce de stock mínimo (solo en salidas: Venta, ReservaOnline, Ajuste negativo, etc.)
+        if (_options.NotificarStockMinimo && cantidad < 0)
+        {
+            await VerificarYNotificarStockMinimoAsync(sucursalId, productoId, varianteId, stockResultante, ct);
+        }
+        // Limpiar flag de notificación si el stock sube por encima del mínimo (Ingreso, Devolución, LiberacionReserva, etc.)
+        else if (cantidad > 0)
+        {
+            LimpiarFlagStockMinimo(productoId, varianteId);
+        }
 
         return (stockResultante, movimiento);
     }
@@ -646,5 +678,69 @@ public sealed class StockService
     {
         foreach (var entry in _db.ChangeTracker.Entries<ReservaStock>().Where(e => e.Entity.Id == reservaId).ToList())
             await entry.ReloadAsync(ct);
+    }
+
+    /// <summary>
+    /// Verifica si el stock resultante cruzó el mínimo y notifica UNA sola vez por cruce.
+    /// Usa caché en memoria (_stockMinimoNotificado) para evitar duplicados.
+    /// </summary>
+    private async Task VerificarYNotificarStockMinimoAsync(
+        int sucursalId, int productoId, int? varianteId, decimal stockResultante, CancellationToken ct)
+    {
+        // Obtener StockMinimo y nombres
+        string productoNombre;
+        string? varianteNombre;
+        decimal stockMinimo;
+
+        if (varianteId.HasValue)
+        {
+            var variante = await _db.Variantes
+                .AsNoTracking()
+                .Where(v => v.Id == varianteId.Value && v.ProductoId == productoId)
+                .Select(v => new { VarianteNombre = v.Nombre, v.StockMinimo, ProductoNombre = v.Producto!.Nombre })
+                .FirstOrDefaultAsync(ct);
+
+            if (variante is null) return;
+            productoNombre = variante.ProductoNombre;
+            varianteNombre = variante.VarianteNombre;
+            stockMinimo = variante.StockMinimo;
+        }
+        else
+        {
+            var producto = await _db.Productos
+                .AsNoTracking()
+                .Where(p => p.Id == productoId && p.SucursalId == sucursalId)
+                .Select(p => new { p.Nombre, p.StockMinimo })
+                .FirstOrDefaultAsync(ct);
+
+            if (producto is null) return;
+            productoNombre = producto.Nombre;
+            varianteNombre = null;
+            stockMinimo = producto.StockMinimo;
+        }
+
+        // Si stock está en o por debajo del mínimo Y no hemos notificado este cruce aún
+        var key = $"{productoId}:{varianteId.GetValueOrDefault(0)}";
+        if (stockResultante <= stockMinimo && !_stockMinimoNotificado.ContainsKey(key))
+        {
+            _stockMinimoNotificado.TryAdd(key, true);
+            
+            await _notifications.EnqueueStockMinimoAsync(
+                sucursalId, productoId, varianteId, stockResultante, stockMinimo,
+                productoNombre, varianteNombre, ct);
+            
+            _logger.LogWarning("Stock mínimo alcanzado (cruce): Producto={ProductoId}, Variante={VarianteId}, Stock={Stock}, Minimo={Minimo}",
+                productoId, varianteId, stockResultante, stockMinimo);
+        }
+    }
+
+    /// <summary>
+    /// Limpia el flag de notificación cuando el stock sube por encima del mínimo.
+    /// Permite notificar de nuevo si vuelve a bajar.
+    /// </summary>
+    private void LimpiarFlagStockMinimo(int productoId, int? varianteId)
+    {
+        var key = $"{productoId}:{varianteId.GetValueOrDefault(0)}";
+        _stockMinimoNotificado.TryRemove(key, out _);
     }
 }

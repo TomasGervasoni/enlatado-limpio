@@ -1,4 +1,5 @@
 using Ecommerce.Api.Common;
+using Ecommerce.Api.Services.Notificaciones;
 using Ecommerce.Api.Services.Stock;
 using Ecommerce.Data;
 using Ecommerce.Domain.Entities;
@@ -39,10 +40,20 @@ public sealed class VentasModule : IEndpointModule
     }
     private static async Task<IResult> Get(int id, AppDbContext db, ITenantContext tenant, CancellationToken ct) { if (id < 1) return ApiProblemDetails.Validation("ID inválido."); var v = await Base(db, tenant).Include(x => x.Detalles).Include(x => x.Pagos).Include(x => x.FacturaArca).FirstOrDefaultAsync(x => x.Id == id, ct); return v is null ? Results.NotFound() : Results.Ok(v); }
 
-    private static async Task<IResult> Create(CrearVentaRequest req, AppDbContext db, ITenantContext tenant, System.Security.Claims.ClaimsPrincipal user, StockService stockService, CancellationToken ct)
+    private static async Task<IResult> Create(
+        CrearVentaRequest req, 
+        AppDbContext db, 
+        ITenantContext tenant, 
+        System.Security.Claims.ClaimsPrincipal user, 
+        StockService stockService,
+        NotificationService notificationService,
+        CancellationToken ct)
     {
-        var error = Validate(req); var sucursal = tenant.SucursalId; var userId = int.TryParse(user.FindFirst("sub")?.Value, out var uid) ? uid : 0;
-        if (error is not null || sucursal < 1 || userId < 1 || req.Detalles is null || req.Pagos is null) return ApiProblemDetails.Validation(error ?? "Contexto de venta inválido.");
+        var error = Validate(req); 
+        var sucursal = tenant.SucursalId; 
+        var userId = int.TryParse(user.FindFirst("sub")?.Value, out var uid) ? uid : 0;
+        if (error is not null || sucursal < 1 || userId < 1 || req.Detalles is null || req.Pagos is null) 
+            return ApiProblemDetails.Validation(error ?? "Contexto de venta inválido.");
         
         var caja = await db.Cajas.FirstOrDefaultAsync(c => c.SucursalId == sucursal && c.Activa, ct); 
         if (caja is null) return Results.Conflict("No hay caja activa para la sucursal.");
@@ -59,13 +70,28 @@ public sealed class VentasModule : IEndpointModule
                 return Results.Conflict("No hay arqueo abierto en la caja activa. No se pueden registrar ventas en efectivo sin arqueo abierto.");
         }
         
-        if (req.ClienteId.HasValue && !await db.Clientes.AnyAsync(c => c.Id == req.ClienteId && c.SucursalId == sucursal && c.Activo, ct)) return Results.BadRequest("Cliente inválido.");
+        if (req.ClienteId.HasValue && !await db.Clientes.AnyAsync(c => c.Id == req.ClienteId && c.SucursalId == sucursal && c.Activo, ct)) 
+            return Results.BadRequest("Cliente inválido.");
         var subtotalBruto = req.Detalles.Sum(d => Math.Round(d.Cantidad * d.PrecioUnitario, 2, MidpointRounding.AwayFromZero));
-        var totalDescuentos = req.Detalles.Sum(d => d.Descuento) + req.Descuento; var total = Math.Round(subtotalBruto - totalDescuentos, 2, MidpointRounding.AwayFromZero);
-        if (total < 0 || Math.Abs(req.Pagos.Sum(p => p.Monto) - total) > 0.01m) return ApiProblemDetails.Validation("Los pagos deben cubrir exactamente el total de la venta.");
+        var totalDescuentos = req.Detalles.Sum(d => d.Descuento) + req.Descuento; 
+        var total = Math.Round(subtotalBruto - totalDescuentos, 2, MidpointRounding.AwayFromZero);
+        if (total < 0 || Math.Abs(req.Pagos.Sum(p => p.Monto) - total) > 0.01m) 
+            return ApiProblemDetails.Validation("Los pagos deben cubrir exactamente el total de la venta.");
         
         await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, ct);
-        var venta = new Venta { SucursalId = sucursal, UsuarioId = userId, CajaId = caja.Id, ClienteId = req.ClienteId, Fecha = DateTime.UtcNow, Subtotal = subtotalBruto, Descuento = totalDescuentos, Total = total, Estado = EstadoVenta.Confirmada, Observaciones = req.Observaciones?.Trim() };
+        var venta = new Venta 
+        { 
+            SucursalId = sucursal, 
+            UsuarioId = userId, 
+            CajaId = caja.Id, 
+            ClienteId = req.ClienteId, 
+            Fecha = DateTime.UtcNow, 
+            Subtotal = subtotalBruto, 
+            Descuento = totalDescuentos, 
+            Total = total, 
+            Estado = EstadoVenta.Confirmada, 
+            Observaciones = req.Observaciones?.Trim() 
+        };
         
         foreach (var item in req.Detalles.GroupBy(i => (i.ProductoId, i.VarianteId)).Select(g => new VentaItemRequest(g.Key.ProductoId, g.Sum(i => i.Cantidad), g.First().PrecioUnitario, g.Sum(i => i.Descuento), g.Key.VarianteId)))
         {
@@ -155,6 +181,11 @@ public sealed class VentasModule : IEndpointModule
         }
         
         await tx.CommitAsync(ct);
+        
+        // Notificar venta confirmada (fuera de la transacción, async fire-and-forget)
+        var cantidadItems = venta.Detalles.Sum(d => (int)d.Cantidad);
+        _ = notificationService.EnqueueVentaConfirmadaAsync(sucursal, venta.Id, total, cantidadItems, ct);
+        
         return Results.Created($"/api/v1/ventas/{venta.Id}", venta);
     }
 
