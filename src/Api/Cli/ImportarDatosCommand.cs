@@ -14,7 +14,7 @@ public sealed record FilaProducto(string Codigo, string Nombre, string? Descripc
 /// Uso: dotnet Api.dll importar-datos
 /// Variables: IMPORT_PLANILLA (ruta), IMPORT_FOTOS (carpeta, opcional), IMPORT_SUCURSAL_ID.
 /// Si el cliente tiene otra base: exportar a CSV y completar mapeo.json (IMPORT_MAPEO, o junto a la planilla). Columnas: codigo, nombre, descripcion, precio, stock, foto (nombre del archivo; si falta se busca "codigo.*").
-/// Idempotente: si el código ya existe, se actualiza nombre/precio/foto y NO se toca el stock.
+/// Idempotente: si el código ya existe, se actualizan nombre/precio/foto y el stock queda igual al de la planilla.
 /// </summary>
 public static class ImportarDatosCommand
 {
@@ -69,6 +69,13 @@ public static class ImportarDatosCommand
         return Directory.EnumerateFiles(carpeta, fila.Codigo + ".*").FirstOrDefault();
     }
 
+    /// <summary>El stock de la planilla queda tal cual (sin sumar ni restar). Con variantes el stock vive en ellas: no se toca.</summary>
+    public static void ActualizarExistente(Producto p, FilaProducto f)
+    {
+        p.Nombre = f.Nombre; p.Descripcion = f.Descripcion; p.PrecioLista = f.Precio;
+        if (!p.TieneVariantes) p.StockActual = f.Stock;
+    }
+
     public static async Task<int> ExecuteAsync(string[] args, IServiceProvider services, ILogger logger)
     {
         var planilla = Environment.GetEnvironmentVariable("IMPORT_PLANILLA");
@@ -99,7 +106,7 @@ public static class ImportarDatosCommand
             }
             else
             {
-                p.Nombre = f.Nombre; p.Descripcion = f.Descripcion; p.PrecioLista = f.Precio;
+                ActualizarExistente(p, f);
                 actualizados++;
             }
 

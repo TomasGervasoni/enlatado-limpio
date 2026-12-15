@@ -101,4 +101,20 @@ public sealed class ImagenesYDatosTests
         Assert.Single(filas);
         Assert.Equal(3, rechazadas.Count);
     }
+
+    [Fact]
+    public void ActualizarExistente_SetsStockFromSheet_NotAddedNorSubtracted()
+    {
+        var p = new Ecommerce.Domain.Entities.Producto { Codigo = "A", Nombre = "Viejo", StockActual = 10m };
+        ImportarDatosCommand.ActualizarExistente(p, new FilaProducto("A", "Nuevo", null, 99m, 3m, null));
+        Assert.Equal((3m, "Nuevo", 99m), (p.StockActual, p.Nombre, p.PrecioLista));
+    }
+
+    [Fact]
+    public void ActualizarExistente_LeavesStockAloneWhenProductHasVariants()
+    {
+        var p = new Ecommerce.Domain.Entities.Producto { Codigo = "B", Nombre = "X", TieneVariantes = true, StockActual = 0m };
+        ImportarDatosCommand.ActualizarExistente(p, new FilaProducto("B", "X", null, 1m, 50m, null));
+        Assert.Equal(0m, p.StockActual);
+    }
 }
