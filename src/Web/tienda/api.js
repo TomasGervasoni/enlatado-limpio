@@ -17,6 +17,15 @@ const BASE = '/api/v1/pedidos';
 /**
  * Request genérica con manejo de errores en español
  */
+// El servidor responde en camelCase y las páginas de la tienda leen PascalCase (Data, Id, Nombre...): se normaliza acá.
+export function aPascal(v) {
+  if (Array.isArray(v)) return v.map(aPascal);
+  if (v && typeof v === 'object') {
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k.charAt(0).toUpperCase() + k.slice(1), aPascal(x)]));
+  }
+  return v;
+}
+
 async function request(path, options = {}) {
   const url = `${BASE}${path}`;
   const response = await fetch(url, {
@@ -34,7 +43,7 @@ async function request(path, options = {}) {
   const data = isJson ? await response.json().catch(() => null) : await response.text().catch(() => null);
   
   if (response.ok) {
-    return data;
+    return isJson ? aPascal(data) : data;
   }
   
   // Construir mensaje de error amigable

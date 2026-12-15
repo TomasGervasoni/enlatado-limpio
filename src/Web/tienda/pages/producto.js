@@ -105,6 +105,8 @@ function renderProducto(prod, container) {
   const colores = [...new Set(variantesConStock.map(v => v.Color).filter(Boolean))].sort();
   
   let selectedVariante = null;
+  // La página /compartir/producto/:id lleva la foto del producto en Open Graph (vista previa en WhatsApp y redes).
+  const shareUrl = `${window.location.origin}/compartir/producto/${prod.Id}`;
   
   container.innerHTML = `
     <div class="producto-gallery">
@@ -119,6 +121,13 @@ function renderProducto(prod, container) {
       ${prod.Codigo ? `<p class="producto-sku">SKU: ${escapeHtml(prod.Codigo)}</p>` : ''}
       ${prod.Descripcion ? `<p class="producto-descripcion">${escapeHtml(prod.Descripcion)}</p>` : ''}
       <p class="producto-precio" aria-label="Precio">${formatPrice(prod.PrecioLista)}</p>
+      <div class="producto-compartir" aria-label="Compartir este producto">
+        <span>Compartir:</span>
+        <a href="https://wa.me/?text=${encodeURIComponent(prod.Nombre + ' ' + shareUrl)}" target="_blank" rel="noopener noreferrer" data-compartir="whatsapp">WhatsApp</a>
+        <a href="https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(shareUrl)}" target="_blank" rel="noopener noreferrer" data-compartir="facebook">Facebook</a>
+        <a href="https://twitter.com/intent/tweet?url=${encodeURIComponent(shareUrl)}&text=${encodeURIComponent(prod.Nombre)}" target="_blank" rel="noopener noreferrer" data-compartir="x">X</a>
+        <button type="button" class="btn btn-ghost btn-sm" data-compartir="copiar">Copiar enlace</button>
+      </div>
       
       ${!hayStockGlobal ? `
         <div class="producto-sin-stock-alerta" role="alert">
@@ -150,6 +159,14 @@ function renderProducto(prod, container) {
       </p>
     </div>
   `;
+
+  container.querySelector('[data-compartir="copiar"]')?.addEventListener('click', async (ev) => {
+    try {
+      if (navigator.share) await navigator.share({ title: prod.Nombre, url: shareUrl });
+      else await navigator.clipboard.writeText(shareUrl);
+      ev.currentTarget.textContent = '¡Listo!';
+    } catch { /* el usuario canceló */ }
+  });
   
   // Referencias a elementos
   const cantidadInput = container.querySelector('.cantidad-input');

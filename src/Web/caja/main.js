@@ -12,6 +12,7 @@
 import { loadAndApplyBrand } from '../shared/apply-brand.js';
 import { requireAuth } from '../shared/auth.js';
 import { onAuthChange, logout, getUser } from '../shared/api.js';
+import { cargarModulosApagados, moduloActivo, mostrarNoDisponible } from '../shared/modulos.js';
 import './caja.css'; // Estilos específicos (Vite los inyecta)
 
 // Año en footer
@@ -41,11 +42,17 @@ requireAuth(appRoot, {
 /**
  * Monta la aplicación de Caja tras login exitoso
  */
-function mountCajaApp(user) {
+async function mountCajaApp(user) {
   // Renderizar header con menú de usuario
   headerActions.innerHTML = '';
   renderUserMenu(headerActions, user);
   
+  await cargarModulosApagados();
+  if (!moduloActivo('Caja') || !moduloActivo('Ventas')) {
+    mostrarNoDisponible(appRoot, 'La caja no está disponible en este sistema.');
+    return;
+  }
+
   // Contenido principal de Caja (placeholder por ahora)
   appRoot.innerHTML = '';
   appRoot.append(

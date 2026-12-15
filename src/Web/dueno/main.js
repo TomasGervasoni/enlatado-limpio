@@ -7,6 +7,7 @@
 import { loadAndApplyBrand } from '../shared/apply-brand.js';
 import { requireAuth } from '../shared/auth.js';
 import { onAuthChange, logout, getUser } from '../shared/api.js';
+import { cargarModulosApagados } from '../shared/modulos.js';
 import { initRouter, navigate, registerRoute, getNavigationRoutes } from './router.js';
 import './dueno.css';
 
@@ -88,15 +89,6 @@ requireAuth(appRoot, {
     mountDuenoApp(user);
   }
 });
-
-async function cargarModulosApagados() {
-  try {
-    const r = await fetch('/api/v1/modulos', { signal: AbortSignal.timeout(3000) });
-    globalThis.__modulosOff = r.ok ? (await r.json()).desactivados || [] : [];
-  } catch {
-    globalThis.__modulosOff = [];
-  }
-}
 
 async function mountDuenoApp(user) {
   await cargarModulosApagados();

@@ -13,6 +13,7 @@ import { createCarritoPage } from './pages/carrito.js';
 import { createCheckoutPage } from './pages/checkout.js';
 import { createResultadoPage } from './pages/resultado.js';
 import { cart } from './cart.js';
+import { cargarModulosApagados, moduloActivo, mostrarNoDisponible } from '../shared/modulos.js';
 
 // Año en footer
 document.getElementById('year').textContent = new Date().getFullYear();
@@ -24,6 +25,9 @@ loadAndApplyBrand().then(({ applied }) => {
 
 // Inicializar router
 initRouter();
+
+// Si el módulo de pedidos está apagado, la tienda muestra un aviso y nada más
+const modulosListos = cargarModulosApagados();
 
 const appRoot = document.getElementById('app-root');
 const headerActions = document.getElementById('headerActions');
@@ -40,8 +44,15 @@ onAuthChange((state) => {
 });
 
 // Escuchar cambios de ruta y renderizar página correspondiente
-onRouteChange(({ config, params }) => {
-  renderPage(config.component, params, config.estado);
+// El router entrega { route, params, query }; la ruta es la config de la página.
+onRouteChange(({ route: config, params }) => {
+  modulosListos.then(() => {
+    if (!moduloActivo('Pedidos')) {
+      mostrarNoDisponible(appRoot, 'La tienda online no está disponible en este sistema.');
+      return;
+    }
+    renderPage(config.component, params, config.estado);
+  });
 });
 
 /**

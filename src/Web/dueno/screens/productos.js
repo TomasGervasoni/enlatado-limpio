@@ -3,7 +3,7 @@
  * Alta con variantes talle/color (grilla talle x color), stock mínimo por variante, historial de movimientos (solo lectura)
  */
 
-import { api } from '../../shared/api.js';
+import { api, getAccessToken } from '../../shared/api.js';
 import { navigate, showToast } from '../router.js';
 
 let productosCache = [];
@@ -242,6 +242,15 @@ function renderFormularioProducto(editar = false) {
           <input type="checkbox" id="permiteSinStock" name="permiteSinStock" ${p.atributos?.permiteSinStock === 'true' ? 'checked' : ''}>
         </div>
       </section>
+
+      ${editar ? `
+      <section class="form-section">
+        <div class="form-field">
+          <label for="fotoProducto">Foto del producto</label>
+          <input type="file" id="fotoProducto" accept="image/*">
+          <small>Se convierte sola a un formato liviano (WebP). Se guarda en la carpeta del producto.</small>
+        </div>
+      </section>` : ''}
 
       <div class="form-actions">
         <button type="button" class="btn btn-secondary" id="cancelarFormBtn">Cancelar</button>
@@ -504,7 +513,7 @@ function renderStockVariantes(variantes) {
 
 async function cargarProductos() {
   try {
-    const response = await api.get('/productos?pageSize=200');
+    const response = await api.get('/productos?pageSize=100');
     productosCache = response?.data || [];
   } catch (err) {
     console.error('[Productos] Error cargando:', err);
@@ -669,7 +678,7 @@ async function guardarProducto(form) {
 
   if (formData.get('categoria')) data.atributos.categoria = formData.get('categoria').trim();
   if (formData.get('codigoBarras')) data.atributos.codigoBarras = formData.get('codigoBarras').trim();
-  data.atributos.permiteSinStock = formData.get('permiteSinStock') === 'on';
+  data.atributos.permiteSinStock = String(formData.get('permiteSinStock') === 'on'); // el servidor guarda atributos como texto
 
   // Variantes
   if (tieneVariantes) {
@@ -701,6 +710,15 @@ async function guardarProducto(form) {
     const esEdicion = vistaActual === 'editar';
     if (esEdicion) {
       await api.put(`/productos/${productoSeleccionado.id}`, data);
+      const foto = document.getElementById('fotoProducto')?.files?.[0];
+      if (foto) {
+        const fd = new FormData();
+        fd.append('archivo', foto);
+        const r = await fetch(`/api/v1/productos/${productoSeleccionado.id}/imagen`, {
+          method: 'POST', headers: { Authorization: `Bearer ${getAccessToken()}` }, body: fd
+        });
+        if (!r.ok) throw new Error('No se pudo subir la foto');
+      }
       showToast('Producto actualizado', 'success');
     } else {
       await api.post('/productos', data);
