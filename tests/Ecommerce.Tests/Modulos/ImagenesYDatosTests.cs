@@ -117,4 +117,15 @@ public sealed class ImagenesYDatosTests
         ImportarDatosCommand.ActualizarExistente(p, new FilaProducto("B", "X", null, 1m, 50m, null));
         Assert.Equal(0m, p.StockActual);
     }
+
+    [Fact]
+    public void LeerFilas_ReadsSemicolonCsv()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "sc-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var csv = Path.Combine(dir, "p.csv");
+        File.WriteAllText(csv, "codigo;nombre;precio;stock\nA;Taza;1.500,50;7\n");
+        var f = ImportarDatosCommand.LeerFilas(csv).Single();
+        Assert.Equal((1500.5m, 7m), (f.Precio, f.Stock));
+    }
 }

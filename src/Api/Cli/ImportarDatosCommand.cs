@@ -38,11 +38,17 @@ public static class ImportarDatosCommand
         return decimal.TryParse(t, NumberStyles.Number, CultureInfo.InvariantCulture, out var d) ? d : null;
     }
 
+    // Los CSV de Excel en español usan ';' como separador.
+    private static MiniExcelLibs.IConfiguration? ConfigCsv(string planilla) =>
+        planilla.EndsWith(".csv", StringComparison.OrdinalIgnoreCase)
+            ? new MiniExcelLibs.Csv.CsvConfiguration { Seperator = (File.ReadLines(planilla).FirstOrDefault() ?? "").Contains(';') ? ';' : ',' }
+            : null;
+
     public static List<FilaProducto> LeerFilas(string planilla, Dictionary<string, string>? mapeo = null, List<string>? rechazadas = null)
     {
         mapeo ??= new();
         var filas = new List<FilaProducto>();
-        foreach (IDictionary<string, object?> row in MiniExcel.Query(planilla, useHeaderRow: true).Cast<IDictionary<string, object?>>())
+        foreach (IDictionary<string, object?> row in MiniExcel.Query(planilla, useHeaderRow: true, configuration: ConfigCsv(planilla)).Cast<IDictionary<string, object?>>())
         {
             string? Get(string k) { var col = mapeo.TryGetValue(k, out var c) ? c : k; return row.FirstOrDefault(kv => string.Equals(kv.Key.Trim(), col, StringComparison.OrdinalIgnoreCase)).Value?.ToString()?.Trim(); }
             var codigo = Get("codigo");
