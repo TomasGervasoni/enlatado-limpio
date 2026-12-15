@@ -86,6 +86,8 @@ if (args.Length > 0)
     }
 }
 
+app.UseDefaultFiles();
+app.UseStaticFiles();
 app.UseAuthModule();
 app.MapHealthChecks("/health");
 foreach (var module in Assembly.GetExecutingAssembly().GetTypes()
