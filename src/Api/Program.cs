@@ -150,6 +150,11 @@ var staticFileOptions = new StaticFileOptions
 
 app.UseStaticFiles(staticFileOptions);
 
+// Fotos de productos (carpeta por producto, editable por el cliente): /media/productos/{id}/principal.webp
+var mediaRoot = Ecommerce.Api.Services.Media.ImagenService.RutaMedia(app.Configuration, app.Environment.ContentRootPath);
+Directory.CreateDirectory(mediaRoot);
+app.UseStaticFiles(new StaticFileOptions { FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(mediaRoot), RequestPath = "/media" });
+
 // Default files (index.html) para rutas /caja/, /dueno/, /tienda/
 app.UseDefaultFiles(new DefaultFilesOptions
 {
@@ -170,6 +175,12 @@ if (args.Length > 0)
     {
         var logger = loggerFactory.CreateLogger("CrearAdminCommand");
         var exitCode = await CrearAdminCommand.ExecuteAsync(args, app.Services, logger);
+        Environment.Exit(exitCode);
+    }
+    else if (args[0] == "importar-datos")
+    {
+        var logger = loggerFactory.CreateLogger("ImportarDatosCommand");
+        var exitCode = await ImportarDatosCommand.ExecuteAsync(args, app.Services, logger);
         Environment.Exit(exitCode);
     }
     else if (args[0] == "crear-usuario")
