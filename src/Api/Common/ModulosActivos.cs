@@ -10,6 +10,9 @@ public static class ModulosActivos
 {
     private static readonly string[] Obligatorios = ["Auth"];
 
+    public static string[] Desactivados(IConfiguration config) =>
+        config.GetSection("Modulos:Desactivados").Get<string[]>() ?? [];
+
     public static bool EstaActivo(Type modulo, IConfiguration config)
     {
         var feature = modulo.Namespace?.Split('.').LastOrDefault();
@@ -18,7 +21,7 @@ public static class ModulosActivos
             return true;
         }
 
-        var apagados = config.GetSection("Modulos:Desactivados").Get<string[]>() ?? [];
+        var apagados = Desactivados(config);
         return !apagados.Contains(feature, StringComparer.OrdinalIgnoreCase);
     }
 }

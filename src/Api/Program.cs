@@ -71,6 +71,25 @@ builder.Services.AddScoped<AppDbContext>(sp =>
 
 var app = builder.Build();
 
+// HTTPS: se activa con Seguridad:ForzarHttps=true cuando el hosting ya tiene certificado (ver guía de entrega).
+if (app.Configuration.GetValue<bool>("Seguridad:ForzarHttps"))
+{
+    app.UseHsts();
+    app.UseHttpsRedirection();
+}
+
+// 404 con la marca para páginas (la API sigue devolviendo 404 sin HTML).
+app.UseStatusCodePages(async ctx =>
+{
+    var http = ctx.HttpContext;
+    var pagina = Path.Combine(app.Environment.WebRootPath ?? "", "404.html");
+    if (http.Response.StatusCode == 404 && !http.Request.Path.StartsWithSegments("/api") && File.Exists(pagina))
+    {
+        http.Response.ContentType = "text/html; charset=utf-8";
+        await http.Response.SendFileAsync(pagina);
+    }
+});
+
 // =============================================================================
 // MIDDLEWARE DE ARCHIVOS ESTÁTICOS (Frontend Vite build en wwwroot)
 // =============================================================================
@@ -163,6 +182,7 @@ if (args.Length > 0)
 
 app.UseAuthModule();
 app.MapHealthChecks("/health");
+app.MapGet("/api/v1/modulos", () => Results.Ok(new { desactivados = ModulosActivos.Desactivados(app.Configuration) })).AllowAnonymous();
 foreach (var module in Assembly.GetExecutingAssembly().GetTypes()
     .Where(type => !type.IsAbstract && !type.IsInterface && typeof(IEndpointModule).IsAssignableFrom(type))
     .Where(type => ModulosActivos.EstaActivo(type, app.Configuration)))

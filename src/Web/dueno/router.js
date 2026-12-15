@@ -135,15 +135,17 @@ async function handleHashChange() {
 export function getNavigationRoutes() {
   const navRoutes = [
     { path: '#/inicio', label: 'Inicio', icon: '🏠' },
-    { path: '#/escanear', label: 'Escanear', icon: '📷' },
-    { path: '#/ingreso', label: 'Ingreso mercadería', icon: '📦' },
-    { path: '#/importar', label: 'Importar CSV/Excel', icon: '📊' },
-    { path: '#/conteo', label: 'Conteo físico', icon: '📋' },
-    { path: '#/productos', label: 'Productos', icon: '🏷️' },
-    { path: '#/reportes', label: 'Reportes', icon: '📈' },
-    { path: '#/avisos', label: 'Avisos', icon: '🔔' },
+    { path: '#/escanear', label: 'Escanear', icon: '📷', modulo: 'Scan' },
+    { path: '#/ingreso', label: 'Ingreso mercadería', icon: '📦', modulo: 'Compras' },
+    { path: '#/importar', label: 'Importar CSV/Excel', icon: '📊', modulo: 'Productos' },
+    { path: '#/conteo', label: 'Conteo físico', icon: '📋', modulo: 'Productos' },
+    { path: '#/productos', label: 'Productos', icon: '🏷️', modulo: 'Productos' },
+    { path: '#/reportes', label: 'Reportes', icon: '📈', modulo: 'Reportes' },
+    { path: '#/avisos', label: 'Avisos', icon: '🔔', modulo: 'Notificaciones' },
   ];
-  return navRoutes.filter(r => routes.has(r.path));
+  // Módulos apagados (Modulos:Desactivados): su pantalla no se muestra en el menú.
+  const apagados = (globalThis.__modulosOff || []).map(m => m.toLowerCase());
+  return navRoutes.filter(r => routes.has(r.path) && !(r.modulo && apagados.includes(r.modulo.toLowerCase())));
 }
 
 export default {

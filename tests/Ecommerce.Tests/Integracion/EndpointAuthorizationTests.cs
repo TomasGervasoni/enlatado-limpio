@@ -25,6 +25,10 @@ public sealed class EndpointAuthorizationTests
         {
             var pattern = endpoint.RoutePattern.RawText ?? "";
             var publico = pattern.Equals("/health", StringComparison.OrdinalIgnoreCase)
+                // SEO y módulos apagados: públicos a propósito (no exponen datos privados)
+                || pattern.Equals("/robots.txt", StringComparison.OrdinalIgnoreCase)
+                || pattern.Equals("/sitemap.xml", StringComparison.OrdinalIgnoreCase)
+                || pattern.Equals("/api/v1/modulos", StringComparison.OrdinalIgnoreCase)
                 || pattern.EndsWith("/login", StringComparison.OrdinalIgnoreCase)
                 || pattern.Contains("/webhook", StringComparison.OrdinalIgnoreCase)
                 || pattern.EndsWith("/refresh", StringComparison.OrdinalIgnoreCase)
