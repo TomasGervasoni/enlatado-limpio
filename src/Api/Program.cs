@@ -161,6 +161,10 @@ app.UseDefaultFiles(new DefaultFilesOptions
     DefaultFileNames = new[] { "index.html" }
 });
 
+// Routing explícito DESPUÉS de los archivos estáticos: si no, el fallback de /tienda/{**path} se elige primero
+// y el middleware de estáticos se saltea los .js/.css/.webmanifest de /tienda, /dueno y /caja (la app queda en blanco).
+app.UseRouting();
+
 // Mapear rutas SPA a sus index.html (fallback para client-side routing si se añade luego)
 app.MapFallbackToFile("/caja/{**path}", "/caja/index.html");
 app.MapFallbackToFile("/dueno/{**path}", "/dueno/index.html");

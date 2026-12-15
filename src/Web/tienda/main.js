@@ -23,14 +23,11 @@ loadAndApplyBrand().then(({ applied }) => {
   console.log('[Tienda] Marca aplicada:', applied, 'variables');
 });
 
-// Inicializar router (si el módulo de pedidos está apagado, la tienda muestra un aviso y nada más)
-cargarModulosApagados().then(() => {
-  if (!moduloActivo('Pedidos')) {
-    mostrarNoDisponible(document.getElementById('app-root'), 'La tienda online no está disponible en este sistema.');
-    return;
-  }
-  initRouter();
-});
+// Inicializar router
+initRouter();
+
+// Si el módulo de pedidos está apagado, la tienda muestra un aviso y nada más
+const modulosListos = cargarModulosApagados();
 
 const appRoot = document.getElementById('app-root');
 const headerActions = document.getElementById('headerActions');
@@ -47,8 +44,15 @@ onAuthChange((state) => {
 });
 
 // Escuchar cambios de ruta y renderizar página correspondiente
-onRouteChange(({ config, params }) => {
-  renderPage(config.component, params, config.estado);
+// El router entrega { route, params, query }; la ruta es la config de la página.
+onRouteChange(({ route: config, params }) => {
+  modulosListos.then(() => {
+    if (!moduloActivo('Pedidos')) {
+      mostrarNoDisponible(appRoot, 'La tienda online no está disponible en este sistema.');
+      return;
+    }
+    renderPage(config.component, params, config.estado);
+  });
 });
 
 /**

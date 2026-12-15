@@ -513,7 +513,7 @@ function renderStockVariantes(variantes) {
 
 async function cargarProductos() {
   try {
-    const response = await api.get('/productos?pageSize=200');
+    const response = await api.get('/productos?pageSize=100');
     productosCache = response?.data || [];
   } catch (err) {
     console.error('[Productos] Error cargando:', err);
@@ -678,7 +678,7 @@ async function guardarProducto(form) {
 
   if (formData.get('categoria')) data.atributos.categoria = formData.get('categoria').trim();
   if (formData.get('codigoBarras')) data.atributos.codigoBarras = formData.get('codigoBarras').trim();
-  data.atributos.permiteSinStock = formData.get('permiteSinStock') === 'on';
+  data.atributos.permiteSinStock = String(formData.get('permiteSinStock') === 'on'); // el servidor guarda atributos como texto
 
   // Variantes
   if (tieneVariantes) {
