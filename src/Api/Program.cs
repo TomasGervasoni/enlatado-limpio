@@ -164,7 +164,8 @@ if (args.Length > 0)
 app.UseAuthModule();
 app.MapHealthChecks("/health");
 foreach (var module in Assembly.GetExecutingAssembly().GetTypes()
-    .Where(type => !type.IsAbstract && !type.IsInterface && typeof(IEndpointModule).IsAssignableFrom(type)))
+    .Where(type => !type.IsAbstract && !type.IsInterface && typeof(IEndpointModule).IsAssignableFrom(type))
+    .Where(type => ModulosActivos.EstaActivo(type, app.Configuration)))
 {
     var map = module.GetMethod("Map", BindingFlags.Public | BindingFlags.Static);
     map?.Invoke(null, [app]);
