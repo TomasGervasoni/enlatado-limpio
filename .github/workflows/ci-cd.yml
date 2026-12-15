@@ -17,7 +17,7 @@ env:
   IMAGE_NAME_API: ${{ github.repository }}/api
   IMAGE_NAME_FRONTEND: ${{ github.repository }}/frontend
   DOTNET_VERSION: '11.0.x'
-  NODE_VERSION: '20.x'
+  NODE_VERSION: '22.x'
 
 # Permisos por defecto (mínimos; se amplían por job donde hace falta)
 permissions:
@@ -86,6 +86,41 @@ jobs:
         with:
           name: test-results
           path: TestResults/
+          retention-days: 7
+
+  # =========================================================================
+  # 1b. BUILD & TEST FRONTEND (Vite + Vitest)
+  # =========================================================================
+  build-test-frontend:
+    name: Build & Test Frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: src/Web/package-lock.json
+
+      - name: Install dependencies (npm ci)
+        run: npm --prefix src/Web ci --prefer-offline --no-audit --no-fund
+
+      - name: Run tests (Vitest)
+        run: npm --prefix src/Web test
+
+      - name: Build production (Vite)
+        run: npm --prefix src/Web run build
+        # Output va a src/Api/wwwroot (configurado en vite.config.js)
+
+      - name: Upload frontend build as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-build
+          path: src/Api/wwwroot/
           retention-days: 7
 
   # =========================================================================
@@ -192,7 +227,7 @@ jobs:
     name: Build & Push Docker Images
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    needs: [build-test-backend, security-scan, code-quality]
+    needs: [build-test-backend, build-test-frontend, security-scan, code-quality]
     # Solo push en branches principales; PRs solo build local (sin push)
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop'
     permissions:
@@ -224,7 +259,7 @@ jobs:
             type=sha,prefix=
             type=raw,value=latest,enable={{is_default_branch}}
 
-      - name: Build and push API image
+      - name: Build and push API image (incluye frontend en wwwroot)
         uses: docker/build-push-action@v5
         with:
           context: .
@@ -240,28 +275,6 @@ jobs:
           build-args: |
             BUILD_CONFIGURATION=Release
             VERSION=${{ github.sha }}
-
-      - name: Extract metadata for Frontend image
-        id: meta-frontend
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_FRONTEND }}
-          tags: |
-            type=ref,event=branch
-            type=sha,prefix=
-            type=raw,value=latest,enable={{is_default_branch}}
-
-      - name: Build and push Frontend image (prod Dockerfile)
-        uses: docker/build-push-action@v5
-        if: ${{ hashFiles('src/Frontend/Dockerfile.prod') != '' }}
-        with:
-          context: .
-          file: src/Frontend/Dockerfile.prod
-          push: true
-          tags: ${{ steps.meta-frontend.outputs.tags }}
-          labels: ${{ steps.meta-frontend.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
 
   # =========================================================================
   # 5. DEPLOY STAGING (branch develop → entorno staging)

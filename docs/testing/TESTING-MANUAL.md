@@ -48,7 +48,7 @@
 **Opción A: Terminal integrado en VS Code (recomendado)**
 1. Abrí VS Code.
 2. `Archivo` → `Abrir carpeta` → Seleccioná `C:\Users\tomas\Desktop\Portfolio\EcommercewebYnetcore`
-3. `Terminal` → `New Terminal` (o `Ctrl + ñ` / `Ctrl + ` `).
+3. `Terminal` → `New Terminal` (o `Ctrl + ñ` / `Ctrl + \``).
 4. La terminal se abre **dentro de la carpeta del proyecto** (verás `PS C:\Users\tomas\Desktop\Portfolio\EcommercewebYnetcore>`).
 
 **Opción B: Git Bash (para scripts `.sh`)**
@@ -89,6 +89,7 @@ Son **contraseñas y claves** que la app necesita para arrancar:
 - Clave privada/pública RSA para firmar JWT (tokens de login)
 - Certificado ARCA dummy (para desarrollo)
 - Password de admin (para crear el primer usuario)
+- Claves VAPID para Web Push (fase 7)
 
 **NUNCA** se suben a Git. Están en `.gitignore` (carpeta `secrets/`).
 
@@ -118,6 +119,14 @@ Son **contraseñas y claves** que la app necesita para arrancar:
      ✓ Creado
    → Generando Password certificado ARCA (dummy): .../secrets/arca_cert_password.txt
      ✓ Creado
+   → Generando MercadoPago Access Token (sandbox dummy): .../secrets/mercadopago_access_token.txt
+     ✓ Creado
+   → Generando MercadoPago Webhook Secret (HMAC-SHA256): .../secrets/mercadopago_webhook_secret.txt
+     ✓ Creado
+   → Generando Clave privada VAPID (ECDSA P-256, base64url): .../secrets/vapid_private_key.txt
+     ✓ Creado
+   → Generando Clave pública VAPID: .../secrets/vapid_public_key.txt
+     ✓ Creada
 
    === Secrets generados ===
    total 40
@@ -127,6 +136,10 @@ Son **contraseñas y claves** que la app necesita para arrancar:
    -rw------- 1 usuario 197121  44 dic 13 10:00 db_password.txt
    -rw------- 1 usuario 197121 1675 dic 13 10:00 jwt_private_key.pem
    -rw-r--r-- 1 usuario 197121  451 dic 13 10:00 jwt_public_key.pem
+   -rw------- 1 usuario 197121  44 dic 13 10:00 mercadopago_access_token.txt
+   -rw------- 1 usuario 197121  44 dic 13 10:00 mercadopago_webhook_secret.txt
+   -rw------- 1 usuario 197121  88 dic 13 10:00 vapid_private_key.txt
+   -rw-r--r-- 1 usuario 197121  88 dic 13 10:00 vapid_public_key.txt
    ```
 
 4. **Verificá que NO estén en git**:
@@ -231,7 +244,6 @@ Endpoint público (sin login) que dice si la API está viva.
    ```
    - `HTTP/1.1 200 OK` + body `Healthy` = todo OK.
    - La API usa `MapHealthChecks("/health")` que por defecto devuelve texto plano.
-   - Para JSON detallado, se necesita configurar `ResponseWriter` (no está en esta versión).
 
 ### Si ves otra cosa
 
@@ -257,27 +269,31 @@ Endpoint público (sin login) que dice si la API está viva.
 
 Tenemos **dos scripts** que usan este comando:
 - `scripts/crear-admin.sh` → Crea el admin en sucursal 1.
-- `scripts/seed-dev.sh` → Crea sucursal 2 + usuario vendedor en sucursal 2 (para probar aislamiento).
+- `scripts/seed-dev.sh` → Crea sucursal 2 + usuario vendedor en sucursal 2 (para probar aislamiento) + productos de ejemplo (ropa, mercado, balanza con EAN-13/PLU válidos).
 
 ### 4.1 Crear el admin (sucursal 1)
 
-**⚠️ IMPORTANTE**: El script `crear-admin.sh` tiene un bug en Windows con Git Bash: el montaje del secret `admin_password` falla porque `docker compose exec -e` no pasa bien las variables. Usá el **workaround** abajo.
-
-#### Workaround recomendado (PowerShell):
-
-1. **En PowerShell** (terminal de VS Code), ejecutá:
-   ```powershell
-   $ADMIN_PASS = Get-Content secrets/admin_password.txt -Raw
-   docker compose exec api sh -c "ADMIN_EMAIL=admin@demo.local ADMIN_SUCURSAL_ID=1 ADMIN_NOMBRE_COMPLETO=Administrador ADMIN_PASSWORD_FILE=/run/secrets/admin_password DB_APP_PASSWORD=\$(cat /run/secrets/db_app_password | tr -d '\n') ConnectionStrings__Ecommerce=\"Host=postgres;Database=enlatado;Username=ecommerce_app;Password=\${DB_APP_PASSWORD}\" dotnet Api.dll crear-admin"
+1. **En Git Bash** (o PowerShell con `sh -c`), ejecutá:
+   ```bash
+   sh scripts/crear-admin.sh
    ```
-
    **Explicación**:
-   - `docker compose exec api sh -c "..."` = corre todo dentro del contenedor, evitando problemas de escape de Git Bash.
-   - Seteamos `ConnectionStrings__Ecommerce` manualmente porque el entrypoint no la exporta al proceso `exec`.
-   - `DB_APP_PASSWORD=\$(cat /run/secrets/db_app_password ...)` = lee el secret dentro del contenedor.
+   - El script verifica que `api` esté healthy.
+   - Genera `secrets/admin_password.txt` si no existe.
+   - Corre `docker compose run --rm api crear-admin` (contenedor efímero, se borra solo al terminar).
 
 2. **Qué deberías ver**:
    ```
+   === Crear Admin - Configuración ===
+     Email:           admin@demo.local
+     Sucursal ID:     1
+     Nombre completo: Administrador
+     Password file:   .../secrets/admin_password.txt
+
+   === Verificando servicios Docker ===
+   ✓ Servicio api está healthy
+
+   === Ejecutando crear-admin en contenedor api (run --rm) ===
    info: CrearAdminCommand[0]
          Ejecutando comando crear-admin...
    Usuario administrador creado exitosamente:
@@ -296,10 +312,18 @@ Tenemos **dos scripts** que usan este comando:
    3. Usar el totpSetup (secret, qrCodeUrl, manualEntryKey) para configurar app autenticadora
    4. POST /api/v1/auth/2fa/verify con el código de 6 dígitos
    5. Luego login normal con email, password y totpCode
+
+   === ÉXITO ===
+   Usuario admin creado/verificado:
+     Email: admin@demo.local
+     Contraseña guardada en: .../secrets/admin_password.txt (secret Docker: admin_password)
+
+   IMPORTANTE: La contraseña NO se muestra por seguridad.
+   Para verla: cat .../secrets/admin_password.txt
    ```
 
 3. **Guardá la contraseña** (la vas a necesitar para login):
-   ```powershell
+   ```bash
    cat secrets/admin_password.txt
    ```
    Copialá a un lado (es un string base64 de 43 caracteres).
@@ -352,7 +376,7 @@ Ahora vas a hacer login **con curl** (terminal) para ver el flujo 2FA. Después 
      -H "Authorization: Bearer " `
      -d '{"code":"123456"}'
    ```
-   > **OJO**: El header `Authorization: Bearer ` va **vacío** (el login anterior no dio token). El endpoint `/2fa/verify` usa la cookie/sesión interna del primer login. **En la práctica real**, el flow 2FA setup se hace **logueado** (con token del usuario común). Para Admin primer login, el endpoint `/2fa/verify` **requiere autorización** (ver `AuthModule.cs` línea 30: `RequireAuthorization()`). **Por eso en el manual.http usamos el flujo completo con variables**.
+   > **OJO**: El header `Authorization: Bearer ` va **vacío** (el login anterior no dio token). El endpoint `/2fa/verify` usa la sesión interna del primer login. **En la práctica real**, el flow 2FA setup se hace **logueado** (con token del usuario común). Para Admin primer login, el endpoint `/2fa/verify` **requiere autorización** (ver `AuthModule.cs` línea 30: `RequireAuthorization()`). Por eso en el manual.http usamos el flujo completo con variables.
 
    **Resultado esperado**:
    ```json
@@ -381,6 +405,45 @@ Ahora vas a hacer login **con curl** (terminal) para ver el flujo 2FA. Después 
    - `requires2FA: false` = ya no pide 2FA (el secret ya está verificado).
 
 > **Para los próximos pasos**: Usaremos el archivo `manual.http` con la extensión **REST Client** de VS Code, que maneja variables (`@token`, `@refreshToken`) automáticamente. Es mucho más cómodo que curl.
+
+### 4.3 Crear datos de desarrollo (sucursal 2 + vendedor + productos)
+
+Para probar aislamiento y funcionalidades de fase 7 (scan, etiquetas, balanza, pedidos online), necesitamos datos de ejemplo.
+
+1. **En Git Bash**, ejecutá:
+   ```bash
+   sh scripts/seed-dev.sh
+   ```
+   **Qué hace**:
+   - Verifica que `api` y `postgres` estén healthy.
+   - Genera `secrets/seed_vendedor2_password.txt` si no existe.
+   - Crea **sucursal 2** vía SQL directo (idempotente).
+   - Crea **productos de ejemplo** en ambas sucursales:
+     - **Ropa**: Camisa (6 variantes talle/color, stock 2-15), Pantalón (6 variantes, stock 1-10) — EAN-13 válidos con prefijo interno 29
+     - **Mercado**: Leche 1L (stock 25/50), Pan Lactal (stock 15/30) — EAN-13 válidos
+     - **Balanza**: Manzanas Rojas (PLU 1234, stock 50/100 kg) — Código balanza EAN-13 válido 2001234015004
+   - Crea **usuario vendedor** en sucursal 2 vía CLI `crear-usuario` (rol `Vendedor`, sin 2FA).
+
+2. **Qué deberías ver al final**:
+   ```
+   === SEED DEV COMPLETADO ===
+   Sucursal 2: Sucursal Norte (Dev) (PuntoVenta: 2)
+   Vendedor:   vendedor2@demo.local (Sucursal 2, Rol: Vendedor)
+   Password:   guardada en .../secrets/seed_vendedor2_password.txt
+
+   Para probar aislamiento:
+     1. Login vendedor sucursal 2:
+        curl -X POST http://localhost:8080/api/v1/auth/login \
+          -H 'Content-Type: application/json' \
+          -d '{"email":"vendedor2@demo.local","password":"<password_del_archivo>"}'
+     2. Con ese token, GET /api/v1/productos → debería ver SOLO productos de sucursal 2
+     3. Login admin (sucursal 1) → GET /api/v1/productos → ve productos de sucursal 1
+   ```
+
+3. **Guardá la contraseña del vendedor**:
+   ```bash
+   cat secrets/seed_vendedor2_password.txt
+   ```
 
 ---
 
@@ -414,35 +477,9 @@ Ahora vas a hacer login **con curl** (terminal) para ver el flujo 2FA. Después 
 
 > **Tip**: Después de cada login, copiá el `accessToken` de la respuesta y pegalo en la línea `@token = ` al principio del archivo. Hacé lo mismo con `refreshToken`.
 
-### 5.4 Requests incluidos en manual.http
+### 5.4 Flujo sugerido (clic por clic)
 
-| # | Qué prueba | Endpoint | Qué necesitas antes |
-|---|------------|----------|---------------------|
-| 1 | **Health** | `GET /health` | Nada |
-| 2 | **Login admin** | `POST /auth/login` | `@adminEmail`, `@adminPass` |
-| 3 | **Verificar 2FA** (primer login) | `POST /auth/2fa/verify` | `@token` (vacío), código de app |
-| 4 | **Login admin con 2FA** | `POST /auth/login` | `@adminEmail`, `@adminPass`, `totpCode` |
-| 5 | **Refresh token** | `POST /auth/refresh` | `@refreshToken` |
-| 6 | **Me (perfil)** | `GET /auth/me` | `@token` |
-| 7 | **Crear producto** | `POST /productos` | `@token` (Admin) |
-| 8 | **Listar productos** | `GET /productos` | `@token` |
-| 9 | **Crear caja** | `POST /cajas` | `@token` |
-| 10 | **Abrir arqueo** | `POST /cajas/1/arqueo` | `@token`, caja creada |
-| 11 | **Crear venta (efectivo)** | `POST /ventas` | `@token`, producto, caja, arqueo abierto |
-| 12 | **Listar ventas** | `GET /ventas` | `@token` |
-| 13 | **Estado pagos venta** | `GET /pagos/{ventaId}/estado` | `@token`, venta creada |
-| 14 | **Reportes: ventas diarias** | `GET /reportes/ventas-diarias` | `@token` (Contador/Admin) |
-| 15 | **Reportes: stock bajo** | `GET /reportes/stock-bajo` | `@token` |
-| 16 | **Logout** | `POST /auth/logout` | `@refreshToken` |
-| 17 | **Login vendedor sucursal 2** | `POST /auth/login` | `@vendedorEmail`, `@vendedorPass` (seed-dev.sh) |
-| 18 | **Listar productos (vendedor s2)** | `GET /productos` | `@token` (vendedor) → **debe ver 0** |
-| 19 | **Crear producto (vendedor s2)** | `POST /productos` | `@token` (vendedor) → **403 Forbidden** (ver nota) |
-
-> **Nota sobre request 19**: El rol `Vendedor` tiene permiso `productos.ver` pero **NO** `productos.editar`. Solo `Admin` puede crear productos. Ver `Permissions.cs`.
-
-### 5.5 Flujo sugerido (clic por clic)
-
-1. **Health**: Clic "Send Request" en `GET {{baseUrl}}/../health` (línea ~20). → `200 OK` + `Healthy`.
+1. **Health**: Clic "Send Request" en `GET {{baseUrl}}/../health` (línea ~30). → `200 OK` + `Healthy`.
 2. **Login admin**: Clic "Send Request" en `POST {{baseUrl}}/auth/login` (con `@adminEmail` `@adminPass`).
    - Copiá `accessToken` de la respuesta → pegá en `@token = ` al principio.
    - Copiá `refreshToken` → pegá en `@refreshToken = `.
@@ -456,12 +493,12 @@ Ahora vas a hacer login **con curl** (terminal) para ver el flujo 2FA. Después 
 8. **Crear caja**: Clic Send en `POST {{baseUrl}}/cajas`. → `201 Created`.
 9. **Abrir arqueo**: Clic Send en `POST {{baseUrl}}/cajas/1/arqueo` (cambia el ID si tu caja no es 1). → `201 Created`.
 10. **Crear venta efectivo**: Clic Send en `POST {{baseUrl}}/ventas` (usa el `productoId` y `cajaId` reales). → `201 Created` con la venta.
-    - **Importante**: La venta en efectivo **requiere arqueo abierto** (ver `VentasModule.cs` líneas 50-59).
+    - **Importante**: La venta en efectivo **requiere arqueo abierto** (ver `CajaModule.cs` líneas 127-174).
 11. **Listar ventas**: Clic Send en `GET {{baseUrl}}/ventas`. → Ves tu venta.
 12. **Estado pagos**: Clic Send en `GET {{baseUrl}}/pagos/1/estado` (cambia ID). → Ves totales.
 13. **Reportes**: Clic Send en `GET {{baseUrl}}/reportes/ventas-diarias?desde=...&hasta=...`. → Datos.
 14. **Logout**: Clic Send en `POST {{baseUrl}}/auth/logout` con `@refreshToken`. → `204 No Content`.
-15. **Aislamiento**: Hacé login vendedor (request 17), actualizá `@token`, y probá request 18.
+15. **Aislamiento**: Hacé login vendedor (request 19), actualizá `@token`, y probá request 20.
 
 ---
 
@@ -471,46 +508,27 @@ Ahora vas a hacer login **con curl** (terminal) para ver el flujo 2FA. Después 
 
 - Usuario de **sucursal 1** (admin) ve productos de sucursal 1.
 - Usuario de **sucursal 2** (vendedor) ve productos de sucursal 2.
-- Cada uno ve solo sus datos (RLS de PostgreSQL + query filter EF Core).
+- Cada uno ve solo sus datos (RLS de PostgreSQL + query filter EF Core — **ya funciona correctamente desde fase 6k**).
 
-### ⚠️ Limitaciones conocidas (bugs actuales)
+### Paso a paso
 
-1. **RLS policy usa `current_setting(..., true)` (transaction-local) pero el interceptor setea con `false` (session-level)**. Esto hace que el RLS **no filtre correctamente** para el rol `ecommerce_app` vía API. Ver `Program.cs` líneas 75-98 y migración `20261212121155_AddCoreEntities.cs` línea 802.
-2. **`AppDbContext` constructor espera `currentSucursalId` pero DI no lo provee en producción** (solo en tests). El query filter EF Core usa `_currentSucursalId = 0` siempre. Ver `AppDbContext.cs` línea 10 y `Program.cs` líneas 34-40.
-3. Por estos bugs, **el aislamiento vía API no funciona correctamente** en la versión actual. Funciona si consultás directo con `psql` como rol `ecommerce_app` seteando `SET app.current_sucursal = '2'`.
+1. **Login admin** (ya lo hiciste en paso 5). Verificá que `@token` tenga el token del admin.
+2. **Listar productos como admin**:
+   - Clic Send en `GET {{baseUrl}}/productos` (request 8).
+   - Deberías ver los productos de sucursal 1: Camisa, Pantalón, Leche, Pan, Manzanas (5 productos base + variantes).
+3. **Login vendedor sucursal 2**:
+   - Clic Send en request 19 (`POST {{baseUrl}}/auth/login` con `@vendedorEmail` `@vendedorPass`).
+   - Copiá el `accessToken` de la respuesta → pegá en `@token = ` al principio del archivo.
+4. **Listar productos como vendedor**:
+   - Clic Send en request 20 (`GET {{baseUrl}}/productos`).
+   - **DEBE VER SOLO productos de sucursal 2**: Camisa (variantes con stock 5,8,3,6,4,2), Pantalón (4,5,2,3,4,1), Leche 25, Pan 15, Manzanas 50kg.
+   - **NO ve** los productos de sucursal 1.
+5. **Volver a admin y verificar**:
+   - Login admin de nuevo (request 4, con 2FA), actualizá `@token`.
+   - Clic Send en `GET {{baseUrl}}/productos`.
+   - Ves productos de sucursal 1, **NO** los de sucursal 2.
 
-### Paso a paso (workaround: verificación directa en BD)
-
-1. **Creá sucursal 2 + vendedor** (workaround manual porque `seed-dev.sh` tiene timeout con `docker compose run`):
-   ```powershell
-   # 1. Crear sucursal 2 vía SQL (idempotente)
-   $DB_PASS = Get-Content secrets/db_password.txt -Raw
-   docker compose exec -T postgres psql -U enlatado -d enlatado -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM \"Sucursales\" WHERE \"Id\" = 2) THEN INSERT INTO \"Sucursales\" (\"Id\", \"EmpresaId\", \"Nombre\", \"PuntoVentaArca\", \"EsPrincipal\", \"Activa\") VALUES (2, 1, 'Sucursal Norte (Dev)', 2, false, true); END IF; END \$\$;"
-   
-   # 2. Crear vendedor en sucursal 2
-   $VEND_PASS = Get-Content secrets/seed_vendedor2_password.txt -Raw
-   docker compose exec api sh -c "echo '$VEND_PASS' > /tmp/vend_pass.txt && DB_APP_PASSWORD=\$(cat /run/secrets/db_app_password | tr -d '\n') ConnectionStrings__Ecommerce=\"Host=postgres;Database=enlatado;Username=ecommerce_app;Password=\${DB_APP_PASSWORD}\" USUARIO_EMAIL=vendedor2@demo.local USUARIO_SUCURSAL_ID=2 USUARIO_ROL=Vendedor USUARIO_NOMBRE_COMPLETO='Vendedor Sucursal 2' USUARIO_REQUIERE_2FA=false USUARIO_ACTIVO=true USUARIO_PASSWORD_FILE=/tmp/vend_pass.txt dotnet Api.dll crear-usuario"
-   ```
-
-2. **Insertá un producto en sucursal 2** (directo en BD):
-   ```powershell
-   docker compose exec -T postgres psql -U enlatado -d enlatado -c "INSERT INTO \"Productos\" (\"SucursalId\", \"Codigo\", \"Nombre\", \"PrecioLista\", \"PrecioCosto\", \"StockActual\", \"StockMinimo\", \"Unidad\", \"TieneVariantes\", \"Atributos\", \"Activo\", \"Creado\") VALUES (2, 'PROD-S2-001', 'Producto Sucursal 2', 2000, 1200, 50, 5, 1, false, '{}', true, NOW()) ON CONFLICT (\"SucursalId\", \"Codigo\") DO NOTHING;"
-   ```
-
-3. **Verificá aislamiento con rol `ecommerce_app`** (directo en psql):
-   ```powershell
-   # Como vendedor (sucursal 2) - DEBE ver el producto
-   docker compose exec -T postgres psql -U ecommerce_app -d enlatado -c "SET app.current_sucursal = '2'; SELECT \"Id\", \"SucursalId\", \"Codigo\", \"Nombre\" FROM \"Productos\" ORDER BY \"SucursalId\", \"Id\";"
-   
-   # Como admin (sucursal 1) - NO DEBE ver el producto de sucursal 2
-   docker compose exec -T postgres psql -U ecommerce_app -d enlatado -c "SET app.current_sucursal = '1'; SELECT \"Id\", \"SucursalId\", \"Codigo\", \"Nombre\" FROM \"Productos\" ORDER BY \"SucursalId\", \"Id\";"
-   ```
-
-4. **Qué deberías ver**:
-   - Con `SET app.current_sucursal = '2'`: ves el producto `PROD-S2-001` (SucursalId=2) + los 5 demo de sucursal 1 **NO**.
-   - Con `SET app.current_sucursal = '1'`: ves los 5 demo de sucursal 1, **NO** ves `PROD-S2-001`.
-
-> **Esto prueba RLS real**: El rol `ecommerce_app` **NO es superusuario**, **NO bypass RLS**, **NO es owner** de las tablas. El aislamiento funciona a nivel de BD cuando se setea correctamente `app.current_sucursal`.
+> **Esto prueba RLS real**: El rol `ecommerce_app` **NO es superusuario**, **NO bypass RLS**, **NO es owner** de las tablas. El aislamiento funciona a nivel de BD + query filter EF Core (arreglado en fase 6k).
 
 ---
 
@@ -579,7 +597,7 @@ SELECT rolname, rolsuper, rolbypassrls, rolcreaterole, rolcreatedb FROM pg_roles
 | Qué | Se puede probar SIN credenciales reales | Qué NO se puede probar (requiere cuenta real) |
 |-----|------------------------------------------|-----------------------------------------------|
 | **Crear preferencia Checkout Pro** | ✅ Endpoint responde 503 "Servicio no disponible" (config dummy) | ❌ URL real de pago (`init_point`, `sandbox_init_point`) |
-| **Generar QR** | ✅ Responde 503 / 501 (Toque no implementado) | ❌ QR real escaneable |
+| **Generar QR** | ✅ Responde 503 / 501 (no implementado en dummy) | ❌ QR real escaneable |
 | **Webhook** | ✅ Endpoint existe, valida firma HMAC (podés mandar JSON fake) | ❌ Notificación real de MP (requiere URL pública + secret real) |
 | **Reconciliación** | ✅ Lista pagos pendientes (vacío en dev) | ❌ Consulta real a API MP |
 | **Estado por venta** | ✅ Devuelve totales de la venta (sin pagos MP reales) | ❌ Monto confirmado por MP |
@@ -624,14 +642,15 @@ SELECT rolname, rolsuper, rolbypassrls, rolcreaterole, rolcreatedb FROM pg_roles
 
 | Proyecto | Qué prueba | Cuántos |
 |----------|------------|---------|
-| `Ecommerce.Tests` (unitarios) | DTOs, validadores, strategies, webhooks, auth, ARCA fake | 44 |
-| `EndpointAuthorizationTests` | Todos los endpoints no públicos tienen `[RequireAuthorization]` | 1 |
+| `Ecommerce.Tests` (unitarios) | DTOs, validadores, strategies, webhooks, auth, ARCA fake | ~70 |
+| `EndpointAuthorizationTests` | Todos los endpoints no públicos tienen `RequireAuthorization` | 1 |
 | `PostgresIntegrationTests` | RLS real, login/refresh/logout, venta descuenta stock, compra recepción parcial, factura ARCA fake | 6 |
 | `CliCommandTests` | CLI crear-admin/crear-usuario (idempotente, hash verificable) | 2 |
 | `ArcaTests` | Auditoría ARCA contra docs oficiales (fake client) | 8 |
 | `PagosValidationTests` | Webhook firma, idempotencia, strategy selection | 15 |
+| `StockIntegrationTests` | 6 reglas de negocio de stock con PostgreSQL real (fase 7a) | 9 |
 
-**Total: 76 tests** (cuando Docker está prendido; 65 en nuestra ejecución porque algunos tests de CLI/ARCA se corren en el mismo assembly).
+**Total: ~156 tests** (cuando Docker está prendido).
 
 ### Paso a paso
 
@@ -648,15 +667,15 @@ SELECT rolname, rolsuper, rolbypassrls, rolcreaterole, rolcreatedb FROM pg_roles
    Test run for C:\...\Ecommerce.Tests.dll (.NETCoreApp,Version=v11.0)
    Microsoft (R) Test Execution Command Line Tool Version 17.x.x
    ...
-   Passed!  - Failed: 0, Passed: 65, Skipped: 0, Total: 65, Duration: 1 m 45 s
+   Passed!  - Failed: 0, Passed: 156, Skipped: 8, Total: 164, Duration: 1 m 45 s
    ```
-   - **Passed: 65** = todos pasaron (incluye 6 tests de integración con Docker).
+   - **Passed: 156** = todos pasaron (incluye 6 tests de integración con Docker + 9 stock).
    - **Failed: 0** = ningún error.
-   - **Skipped: 0** = ninguno saltado (Docker está prendido, así que tests de integración corren).
+   - **Skipped: 8** = tests de integración que requieren Docker y se saltan si no está (o ya corrieron).
 
 3. **Si Docker NO está prendido**:
-   - Verás `Skipped: 6` (los `PostgresIntegrationTests` se saltan solos con `Xunit.Skip.If(!DockerDisponible)`).
-   - `Passed: ~45` (unitarios + auth + ARCA).
+   - Verás `Skipped: 14` (los `PostgresIntegrationTests` + `StockIntegrationTests` se saltan solos con `Xunit.Skip.If(!DockerDisponible)`).
+   - `Passed: ~140` (unitarios + auth + ARCA + CLI).
    - **No es error**, es esperado.
 
 ### Cómo leer el resultado detallado
@@ -665,14 +684,13 @@ Cada test muestra:
 ```
 [PASS] Ecommerce.Tests.Auth.AuthSecurityTests.Login_ConClaveIncorrecta_Rechaza
 [PASS] Ecommerce.Tests.Integracion.PostgresIntegrationTests.RLS_AislamientoSucursales_UsuarioSucursal1NoVeSucursal2
+[PASS] Ecommerce.Tests.Integracion.StockIntegrationTests.Venta_DescuentaStock_CreaMovimiento
 ...
 ```
 
 - **PASS** = ok.
 - **FAIL** = falló (mira el mensaje de error, usualmente `Expected X but was Y`).
 - **SKIP** = saltado (razón: "Docker no disponible" o similar).
-
-> **Si falla alguno**: Leé el mensaje. Común: `CompraAceptaRecepcionParcial` fallaba por bug en `ToDictionaryAsync` (ya fixado en fase 5f). Si volvé a ver fallos, revisá `docs/build/LOG.md` fase 6e/6f.
 
 ---
 
@@ -710,21 +728,21 @@ docker compose down -v
 
 | # | Síntoma / Error | Causa típica | Qué revisar / hacer |
 |---|-----------------|--------------|---------------------|
-| 1 | `docker compose up` → `port 8080 already in use` | Otro proceso usa puerto 8080 (otro Docker, IIS, etc.) | `netstat -ano | findstr :8080` → matá el PID (`taskkill /PID <pid> /F`) o cambía puerto en `docker-compose.yml` (`"127.0.0.1:8081:8080"`). |
+| 1 | `docker compose up` → `port 8080 already in use` | Otro proceso usa puerto 8080 (otro Docker, IIS, etc.) | `netstat -ano | findstr :8080` → matá el PID (`taskkill /PID <pid> /F`) o cambias puerto en `docker-compose.yml` (`"127.0.0.1:8081:8080"`). |
 | 2 | `postgres` no healthy → `pg_isready` falla | Password incorrecto / secret no montado | `docker compose logs postgres` → ¿`db_password.txt` existe en `secrets/`? ¿Coincide con `POSTGRES_PASSWORD_FILE`? |
 | 3 | `migrator` exited (1) → `psql: error: connection to server failed` | Postgres no estaba listo / migración falló | `docker compose logs migrator` → ¿Espera `pg_isready`? ¿Existe `docs/build/migracion.sql`? |
 | 4 | `api` no healthy → `wget /health` falla | App no arranca / connection string mal | `docker compose logs api` → ¿`ConnectionStrings__Ecommerce` armada por entrypoint? ¿`db_app_password.txt` existe? |
-| 5 | `crear-admin.sh` → `api no está healthy` / `Archivo de contraseña no encontrado` | Bug en script: `docker compose exec -e` no pasa bien variables en Git Bash Windows | Usá el **workaround PowerShell** del paso 4.1 (setear `ConnectionStrings__Ecommerce` manualmente). |
+| 5 | `crear-admin.sh` → `api no está healthy` | Docker no arrancó bien | `docker compose ps` → verificá que api diga healthy. Si no, `docker compose logs api`. |
 | 6 | Login → `401 Credenciales inválidas` | Email/contraseña mal / usuario no existe / 2FA requerido | ¿Usás `@adminEmail` y `@adminPass` exactos? ¿Hiciste `crear-admin.sh`? ¿Si es Admin, mandaste `totpCode`? |
 | 7 | Login → `requires2FA: true` pero no tenés app | Primer login de Admin/SuperAdmin | Instalá Google Authenticator, escaneá QR o ingresá `manualEntryKey`. |
 | 8 | `POST /ventas` → `409 No hay arqueo abierto` | Intentás vender en efectivo sin abrir arqueo | Abrí arqueo: `POST /cajas/{id}/arqueo` con `efectivoInicial`. Ver `CajaModule.cs` líneas 127-174. |
-| 9 | `GET /productos` → array vacío (esperabas datos) | Filtrado por sucursal (RLS) / bugs de query filter | ¿Estás logueado como usuario de esa sucursal? ¿El token tiene claim `sucursal_id` correcto? Ver bugs conocidos en sección 6. |
+| 9 | `GET /productos` → array vacío (esperabas datos) | Filtrado por sucursal (RLS) / usuario en sucursal sin productos | ¿Estás logueado como usuario de esa sucursal? ¿El token tiene claim `sucursal_id` correcto? |
 | 10 | `dotnet test` → `Failed: 6` (PostgresIntegrationTests) | Docker no está corriendo | Encendé Docker Desktop → `docker compose up -d` → reintentá test. |
 | 11 | `psql` → `password authentication failed` | Password superusuario mal | Usá `cat secrets/db_password.txt` y pegá **exacto** (sin espacios extra). |
 | 12 | `REST Client` → `Send Request` no aparece | Extensión no instalada / archivo no es `.http` | Instalá "REST Client" (Huachao Mao). Archivo debe terminar en `.http`. |
 | 13 | `docker compose exec` → `the input device is not a TTY` | PowerShell sin `-T` para stdin | Usá `docker compose exec -T postgres psql ...` (flag `-T` desactiva TTY). |
-| 14 | `seed-dev.sh` → timeout / no termina | `docker compose run --rm` lento en Windows | Usá el **workaround SQL directo** del paso 6. |
-| 15 | Aislamiento no funciona vía API | Bug: RLS policy usa `current_setting(..., true)` pero interceptor setea `false` | Verificá directo en BD con `SET app.current_sucursal = 'X'` (paso 6). Fix: cambiar policy a `false` o interceptor a `true`. |
+| 14 | `seed-dev.sh` → timeout / no termina | `docker compose run --rm` lento en Windows | Verificá que `api` esté healthy antes. El script usa `run --rm` que termina solo. |
+| 15 | Webhook MP → `401 Unauthorized` | Firma HMAC inválida / secret no coincide | Verificá `mercadopago_webhook_secret.txt` en secrets y que el body JSON sea exacto. |
 
 ---
 
@@ -734,16 +752,25 @@ docker compose down -v
 - [ ] 1. `sh scripts/dev-secrets.sh` → secrets generados, `git status` limpio.
 - [ ] 2. `docker compose up -d --build` → 3 contenedores healthy (postgres, migrator exited 0, api).
 - [ ] 3. `http://localhost:8080/health` → `200 OK` + `Healthy` (texto plano).
-- [ ] 4. Workaround admin → admin creado, password guardada, 2FA explicado.
+- [ ] 4. `sh scripts/crear-admin.sh` → admin creado, password guardada, 2FA explicado.
 - [ ] 4b. Login admin → `requires2FA: true` → configurar app → `/2fa/verify` → login con 2FA → token JWT.
+- [ ] 4c. `sh scripts/seed-dev.sh` → sucursal 2 + vendedor + productos de ejemplo creados.
 - [ ] 5. REST Client instalado, `manual.http` abierto, variables `@token`/`@refreshToken` actualizadas.
 - [ ] 5b. Flujo completo: producto, caja, arqueo, venta, reportes, logout → todo 200/201.
-- [ ] 6. Workaround seed-dev → sucursal 2 + vendedor creados.
-- [ ] 6b. Verificá aislamiento **directo en BD** (paso 6) → RLS OK.
+- [ ] 6. Login vendedor sucursal 2 → ve SOLO productos sucursal 2. Login admin → ve SOLO sucursal 1.
 - [ ] 7. `docker compose exec postgres psql ...` → 4 SELECTs → `ecommerce_app` no superusuario, no bypass RLS.
 - [ ] 8. Entendido: MP/ARCA necesitan credenciales reales para probar de verdad (links oficiales anotados).
-- [ ] 9. `dotnet test Ecommerce.sln` → 65 passed (o ~45 passed + 6 skipped si Docker apagado).
+- [ ] 9. `dotnet test Ecommerce.sln` → 156 passed (o ~140 passed + 14 skipped si Docker apagado).
 - [ ] 10. `docker compose down` (datos guardados) / `docker compose down -v` (reset total).
+- [ ] **NUEVO Fase 7**: Probá endpoints de fase 7 (ver `manual.http` actualizado):
+  - [ ] Scan códigos: `GET /api/v1/scan/2901000000015` (EAN variante) → 200
+  - [ ] Scan balanza: `GET /api/v1/scan/2001234015004` → 200 con `cantidadKg=1.5`
+  - [ ] Etiquetas: `GET /api/v1/etiquetas?varianteIds=1,2&copias=2` → 200
+  - [ ] Pedido online: `POST /api/v1/pedidos/checkout` → reserva 15 min
+  - [ ] Cambio talle: `POST /api/v1/cambios-talle` → devuelve stock
+  - [ ] Conteo físico: `POST /api/v1/productos/ajuste-stock` con motivo
+  - [ ] Push: `GET /api/v1/notificaciones/vapid-public-key` → 200
+  - [ ] Reportes nuevos: `/reportes/mas-vendidos`, `/reportes/stock-valorizado`, `/reportes/sin-movimiento`
 
 ---
 

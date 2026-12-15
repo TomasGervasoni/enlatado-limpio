@@ -124,6 +124,10 @@ services:
       MercadoPago__AccessToken: "TEST_ACCESS_TOKEN"
       MercadoPago__WebhookSecret: "TEST_WEBHOOK_SECRET"
       MercadoPago__WebhookBaseUrl: "http://localhost:8080/api/v1/pagos/webhook"
+      # Web Push VAPID (p7e): claves leídas desde secrets
+      Vapid__Subject: "mailto:admin@localhost"
+      Vapid__PrivateKeyFile: "/run/secrets/vapid_private_key"
+      Vapid__PublicKeyFile: "/run/secrets/vapid_public_key"
       # Logging: consola estructurada (JSON en prod, simple en dev)
       Logging__LogLevel__Default: "Information"
       Logging__LogLevel__Microsoft.AspNetCore: "Warning"
@@ -137,6 +141,8 @@ services:
       - arca_cert
       - arca_cert_password
       - admin_password
+      - vapid_private_key
+      - vapid_public_key
     # Puerto API: solo localhost por seguridad
     ports:
       - "127.0.0.1:8080:8080"
@@ -179,6 +185,10 @@ secrets:
     file: ./secrets/arca_cert_password.txt
   admin_password:
     file: ./secrets/admin_password.txt
+  vapid_private_key:
+    file: ./secrets/vapid_private_key.txt
+  vapid_public_key:
+    file: ./secrets/vapid_public_key.txt
 
 # =========================================================================
 # Volúmenes persistentes

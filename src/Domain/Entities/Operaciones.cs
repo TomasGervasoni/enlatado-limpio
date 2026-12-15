@@ -518,6 +518,36 @@ public class TotpSecret : ITenantEntity
 }
 
 // ============================================================
+// WEB PUSH - SUSCRIPCIONES (p7e)
+// ============================================================
+
+/// <summary>
+/// Suscripción a notificaciones Web Push (VAPID) para un usuario en una sucursal.
+/// Guarda el endpoint del push service y las claves de cifrado (p256dh, auth).
+/// RFC 8292: https://datatracker.ietf.org/doc/html/rfc8292
+/// MDN Push API: https://developer.mozilla.org/en-US/docs/Web/API/Push_API
+/// </summary>
+public class SuscripcionPush : ITenantEntity, IAuditable
+{
+    public int Id { get; set; }
+    public int SucursalId { get; set; }
+    public Sucursal Sucursal { get; set; } = null!;
+    public int UsuarioId { get; set; }
+    public Usuario Usuario { get; set; } = null!;
+    
+    // Endpoint del push service (ej. https://fcm.googleapis.com/fcm/send/... o https://updates.push.services.mozilla.com/...)
+    public string Endpoint { get; set; } = "";
+    
+    // Claves de cifrado para el contenido del push (base64url sin padding)
+    public string P256dh { get; set; } = "";  // Clave pública ECDH del cliente
+    public string Auth { get; set; } = "";    // Secreto de autenticación (16 bytes)
+    
+    // Auditoría (IAuditable)
+    public DateTime Creado { get; set; } = DateTime.UtcNow;
+    public DateTime? Actualizado { get; set; }
+}
+
+// ============================================================
 // IMPORTACIÓN CSV/EXCEL (p7d)
 // ============================================================
 

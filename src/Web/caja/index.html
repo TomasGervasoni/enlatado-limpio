@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="es-AR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="application-name" content="Caja">
+  <meta name="description" content="Punto de venta - Caja registradora">
+  <meta name="theme-color" content="#2563eb" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1e3a5f" media="(prefers-color-scheme: dark)">
+  <title>Caja</title>
+  
+  <!-- PWA Manifest -->
+  <link rel="manifest" href="/caja/manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="/shared/assets/logo.svg">
+  <link rel="apple-touch-icon" href="/shared/assets/icon-192.png">
+  
+  <!-- Theme CSS (variables de marca) -->
+  <link rel="stylesheet" href="/shared/theme.css">
+  
+  <!-- Estilos específicos de Caja -->
+  <link rel="stylesheet" href="/caja/caja.css">
+</head>
+<body>
+  <a href="#main" class="skip-link">Saltar al contenido principal</a>
+  
+  <!-- Header fijo -->
+  <header class="app-header" role="banner">
+    <div class="header-content">
+      <a href="/" class="header-brand" aria-label="Caja - Inicio">
+        <img src="/shared/assets/logo.svg" alt="" class="header-logo" data-brand-logo>
+        <span class="header-title">Caja</span>
+      </a>
+      <div class="header-actions" id="headerActions"></div>
+    </div>
+  </header>
+  
+  <!-- Contenido principal -->
+  <main id="main" class="app-main" role="main">
+    <!-- El login se monta aquí si no hay sesión -->
+    <div id="app-root" class="page-enter"></div>
+  </main>
+  
+  <!-- Footer -->
+  <footer class="app-footer" role="contentinfo">
+    <p>&copy; <span id="year"></span> Ecommerce Enlatado. Todos los derechos reservados.</p>
+  </footer>
+  
+  <!-- Service Worker Registration -->
+  <script>
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/caja/sw.js', { scope: '/caja/' })
+        .then(reg => console.log('[Caja] SW registrado:', reg.scope))
+        .catch(err => console.error('[Caja] SW error:', err));
+    }
+  </script>
+  
+  <!-- Entry Point: carga marca, theme, y monta la app -->
+  <script type="module" src="/caja/main.js"></script>
+</body>
+</html>

@@ -268,24 +268,39 @@ public sealed class BarcodeService
             if (parseResult.IsValid && parseResult.Plu.HasValue)
             {
                 // Buscar producto por PLU en Atributos["pluBalanza"] (jsonb ->> parameterizado)
+                // Usamos FromSqlRaw con un DTO simple para evitar problemas de mapeo de entidad (Atributos jsonb con boolean)
                 string pluStr = parseResult.Plu.Value.ToString();
-                var productoBalanza = await _db.Productos
-                    .FromSql($"""SELECT * FROM "Productos" WHERE "Atributos" ->> 'pluBalanza' = {pluStr}""")
-                    .FirstOrDefaultAsync(p => p.SucursalId == sucursalId && p.Activo && p.Unidad == UnidadMedida.Kilogramo, ct);
+                
+                // DTO simple para el resultado del query
+                var sql = """
+                    SELECT "Id", "Nombre", "PrecioLista", "StockActual", "Unidad"
+                    FROM "Productos"
+                    WHERE "Atributos" ->> 'pluBalanza' = @plu
+                    AND "SucursalId" = @sucursalId
+                    AND "Activo" = true
+                    AND "Unidad" = 'Kilogramo'
+                    LIMIT 1
+                    """;
+                
+                var result = await _db.Database
+                    .SqlQueryRaw<BalanzaProductoDto>(sql, 
+                        new Npgsql.NpgsqlParameter("@plu", pluStr),
+                        new Npgsql.NpgsqlParameter("@sucursalId", sucursalId))
+                    .FirstOrDefaultAsync(ct);
 
-                if (productoBalanza is not null)
+                if (result is not null)
                 {
                     return new ScanResult(
                         Tipo: ScanType.Balanza,
-                        ProductoId: productoBalanza.Id,
-                        ProductoNombre: productoBalanza.Nombre,
+                        ProductoId: result.Id,
+                        ProductoNombre: result.Nombre,
                         VarianteId: null,
                         VarianteNombre: null,
                         Talle: null,
                         Color: null,
-                        PrecioFinal: productoBalanza.PrecioLista,
-                        StockActual: productoBalanza.StockActual,
-                        Unidad: productoBalanza.Unidad,
+                        PrecioFinal: result.PrecioLista,
+                        StockActual: result.StockActual,
+                        Unidad: Enum.Parse<UnidadMedida>(result.Unidad),
                         CodigoBarras: codigoNormalizado,
                         CantidadKg: parseResult.CantidadKg,
                         Importe: parseResult.Importe
@@ -411,4 +426,15 @@ public sealed record EtiquetaData(
     decimal PrecioFinal,
     string CodigoBarras,
     int VarianteId
+);
+
+/// <summary>
+/// DTO para resultado de query de producto de balanza (evita mapear entidad completa con Atributos jsonb).
+/// </summary>
+internal sealed record BalanzaProductoDto(
+    int Id,
+    string Nombre,
+    decimal PrecioLista,
+    decimal StockActual,
+    string Unidad
 );

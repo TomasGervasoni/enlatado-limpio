@@ -1,0 +1,70 @@
+{
+  /**
+   * Configuración de marca del local.
+   * CAMBIA SOLO ESTE ARCHIVO + el logo (shared/assets/logo.svg) + theme.css
+   * para personalizar la apariencia completa del frontend.
+   * 
+   * Cada variable tiene su contraparte en theme.css como variable CSS (--color-primario, etc.)
+   * El script shared/apply-brand.js lee este JSON y setea las variables CSS en :root al cargar.
+   */
+  "nombre": "Mi Local",
+  "nombreCorto": "Local",
+  "logo": {
+    "svg": "assets/logo.svg",
+    "alt": "Logo de Mi Local"
+  },
+  "colores": {
+    "primario": "#2563eb",       // Azul principal (botones, links, acentos)
+    "primarioHover": "#1d4ed8",  // Hover del primario
+    "primarioClaro": "#dbeafe",  // Fondos sutiles con el primario
+    "secundario": "#64748b",     // Gris pizarra (botones secundarios, bordes)
+    "secundarioHover": "#475569",
+    "fondo": "#ffffff",          // Fondo principal (claro)
+    "fondoAlt": "#f8fafc",       // Fondo alternativo (cards, inputs)
+    "texto": "#0f172a",          // Texto principal (casi negro)
+    "textoMuted": "#64748b",     // Texto secundario / placeholders
+    "borde": "#e2e8f0",          // Bordes sutiles
+    "exito": "#16a34a",          // Verde éxito (toast, badges)
+    "exitoFondo": "#dcfce7",
+    "advertencia": "#f59e0b",    // Amarillo advertencia
+    "advertenciaFondo": "#fef3c7",
+    "error": "#dc2626",          // Rojo error (validaciones, toasts)
+    "errorFondo": "#fee2e2"
+  },
+  "fuente": {
+    "familia": "'Inter', system-ui, -apple-system, sans-serif",
+    "tamanoBase": "1rem",        // 16px base
+    "tamanoPequeño": "0.875rem", // 14px
+    "tamanoGrande": "1.125rem"   // 18px
+  },
+  "espaciado": {
+    "base": "0.5rem",            // 8px - unidad base
+    "xs": "0.25rem",             // 4px
+    "sm": "0.5rem",              // 8px
+    "md": "1rem",                // 16px
+    "lg": "1.5rem",              // 24px
+    "xl": "2rem",                // 32px
+    "xxl": "3rem"                // 48px
+  },
+  "radio": {
+    "sm": "0.25rem",             // 4px - inputs, badges
+    "md": "0.5rem",              // 8px - botones, cards
+    "lg": "1rem",                // 16px - modales, contenedores grandes
+    "full": "9999px"             // Píldoras, avatares
+  },
+  "sombra": {
+    "sm": "0 1px 2px 0 rgb(0 0 0 / 0.05)",
+    "md": "0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1)",
+    "lg": "0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1)"
+  },
+  "transicion": {
+    "rapida": "150ms ease",
+    "normal": "200ms ease",
+    "lenta": "300ms ease"
+  },
+  "breakpoints": {
+    "movil": "480px",
+    "tablet": "768px",
+    "desktop": "1024px"
+  }
+}

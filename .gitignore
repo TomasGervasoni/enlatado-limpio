@@ -81,12 +81,24 @@ packages/
 **/*.key
 **/*.pem
 
-# Frontend (Vite)
+# Frontend (Vite) - carpeta legacy
 frontend/node_modules/
 frontend/dist/
 frontend/.vite/
 frontend/.env*
 !frontend/.env.example
+
+# Frontend nuevo (src/Web - Vite + PWA)
+src/Web/node_modules/
+src/Web/dist/
+src/Web/.vite/
+src/Web/.vitest/
+src/Web/coverage/
+src/Web/*.tsbuildinfo
+src/Web/package-lock.json
+
+# wwwroot GENERADO por Vite build (carpeta GENERADA, no versionar)
+src/Api/wwwroot/
 
 # OS
 Thumbs.db
@@ -99,3 +111,9 @@ Desktop.ini
 *.bak
 *.old
 __pycache__/
+
+# Empaquetado (dist/ y zips generados)
+dist/
+*.zip
+*.tar.gz
+*.tgz

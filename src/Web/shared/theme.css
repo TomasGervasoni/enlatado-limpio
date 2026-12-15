@@ -1,0 +1,289 @@
+/**
+ * theme.css — Sistema de diseño completo vía variables CSS (Custom Properties)
+ * 
+ * CÓMO FUNCIONA:
+ * 1. Todas las variables se definen en :root (tema claro por defecto)
+ * 2. El script shared/apply-brand.js lee marca.json y SOBREESCRIBE estas variables en :root al cargar
+ * 3. El tema oscuro se activa con [data-theme="dark"] (preferencia del usuario o toggle manual)
+ * 4. Para personalizar un local: editá marca.json, el logo.svg y listo. NO toques este archivo.
+ * 
+ * REFERENCIAS:
+ * - CSS Custom Properties: https://developer.mozilla.org/en-US/docs/Web/CSS/--*
+ * - prefers-color-scheme: https://developer.mozilla.org/en-US/docs/Web/CSS/@media/prefers-color-scheme
+ * - Color contrast (WCAG): https://www.w3.org/WAI/standards-guidelines/wcag/
+ */
+
+/* ============================================================================
+   1. RESET Y BASE — Normalización mínima, sin frameworks
+   ============================================================================ */
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+:root {
+  /* ---------- COLORES DE MARCA (sobrescritos por apply-brand.js desde marca.json) ---------- */
+  /* --color-primario: Color principal de la marca (botones primarios, links, acentos)
+       Debe tener contraste ≥ 4.5:1 sobre blanco (WCAG AA texto normal) y ≥ 3:1 sobre fondo */
+  --color-primario: #2563eb;
+  /* --color-primario-hover: Color al hacer hover/focus en botones primarios */
+  --color-primario-hover: #1d4ed8;
+  /* --color-primario-claro: Versión al 10-15% de opacidad para fondos sutiles (badges, chips) */
+  --color-primario-claro: #dbeafe;
+  
+  /* --color-secundario: Gris neutro para botones secundarios, bordes, iconos */
+  --color-secundario: #64748b;
+  --color-secundario-hover: #475569;
+  
+  /* --color-fondo: Fondo principal de la app (body) */
+  --color-fondo: #ffffff;
+  /* --color-fondo-alt: Fondo de cards, inputs, modales, tablas zebra */
+  --color-fondo-alt: #f8fafc;
+  
+  /* --color-texto: Texto principal (títulos, párrafos) — casi negro para máximo contraste */
+  --color-texto: #0f172a;
+  /* --color-texto-muted: Texto secundario, placeholders, descripciones — gris medio */
+  --color-texto-muted: #64748b;
+  
+  /* --color-borde: Bordes sutiles en inputs, cards, tablas */
+  --color-borde: #e2e8f0;
+  
+  /* --color-exito / --color-exito-fondo: Estados positivos (toast éxito, badge "pagado") */
+  --color-exito: #16a34a;
+  --color-exito-fondo: #dcfce7;
+  /* --color-advertencia / --color-advertencia-fondo: Estados de atención (stock bajo, pendiente) */
+  --color-advertencia: #f59e0b;
+  --color-advertencia-fondo: #fef3c7;
+  /* --color-error / --color-error-fondo: Estados negativos (validaciones, toast error) */
+  --color-error: #dc2626;
+  --color-error-fondo: #fee2e2;
+
+  /* ---------- TIPOGRAFÍA ---------- */
+  /* --fuente-familia: Stack de fuentes. 'Inter' si se carga via CDN, sino system fonts.
+       system-ui = San Francisco (macOS/iOS), Segoe UI (Windows), Roboto (Android/Chrome OS) */
+  --fuente-familia: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  /* --fuente-tamano-base: 1rem = 16px por defecto en navegadores. Base para escala tipográfica */
+  --fuente-tamano-base: 1rem;
+  /* --fuente-tamano-pequeno: 0.875rem = 14px (labels, captions, badges) */
+  --fuente-tamano-pequeno: 0.875rem;
+  /* --fuente-tamano-grande: 1.125rem = 18px (h3, botones grandes) */
+  --fuente-tamano-grande: 1.125rem;
+  /* --fuente-peso-normal / medio / seminegrita: Pesos estándar */
+  --fuente-peso-normal: 400;
+  --fuente-peso-medio: 500;
+  --fuente-peso-semibold: 600;
+  /* --fuente-line-height: Interlineado base para legibilidad (1.5 = 150%) */
+  --fuente-line-height: 1.5;
+
+  /* ---------- ESPACIADO (Escala basada en 8px = 0.5rem) ---------- */
+  /* Unidad base = 8px. Todos los spacings son múltiplos de esta unidad. */
+  --espacio-base: 0.5rem;    /* 8px */
+  --espacio-xs: 0.25rem;     /* 4px */
+  --espacio-sm: 0.5rem;      /* 8px */
+  --espacio-md: 1rem;        /* 16px */
+  --espacio-lg: 1.5rem;      /* 24px */
+  --espacio-xl: 2rem;        /* 32px */
+  --espacio-xxl: 3rem;       /* 48px */
+
+  /* ---------- RADIOS (Bordes redondeados) ---------- */
+  --radio-sm: 0.25rem;       /* 4px — inputs, badges, chips */
+  --radio-md: 0.5rem;        /* 8px — botones, cards, dropdowns */
+  --radio-lg: 1rem;          /* 16px — modales, contenedores grandes */
+  --radio-full: 9999px;      /* Píldoras (pills), avatares circulares */
+
+  /* ---------- SOMBRAS (Elevación) ---------- */
+  --sombra-sm: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+  --sombra-md: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+  --sombra-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+
+  /* ---------- TRANSICIONES ---------- */
+  --transicion-rapida: 150ms ease;
+  --transicion-normal: 200ms ease;
+  --transicion-lenta: 300ms ease;
+
+  /* ---------- BREAKPOINTS (Media queries) ---------- */
+  --bp-movil: 480px;
+  --bp-tablet: 768px;
+  --bp-desktop: 1024px;
+
+  /* ---------- Z-INDEX (Capas) ---------- */
+  --z-dropdown: 100;
+  --z-sticky: 200;
+  --z-modal-backdrop: 300;
+  --z-modal: 400;
+  --z-toast: 500;
+  --z-tooltip: 600;
+}
+
+/* ============================================================================
+   2. TEMA OSCURO — Se activa con [data-theme="dark"] en <html> o <body>
+   ============================================================================ */
+
+[data-theme="dark"] {
+  /* Invertimos fondos y textos, ajustamos colores para mantener contraste WCAG AA */
+  --color-fondo: #0f172a;        /* slate-900 */
+  --color-fondo-alt: #1e293b;    /* slate-800 */
+  --color-texto: #f1f5f9;        /* slate-100 */
+  --color-texto-muted: #94a3b8;  /* slate-400 */
+  --color-borde: #334155;        /* slate-700 */
+  --color-primario-claro: #1e3a5f; /* blue-900 con opacidad */
+  
+  /* Los colores semánticos (exito/advertencia/error) se aclaran un poco en oscuro */
+  --color-exito: #4ade80;        /* green-400 */
+  --color-exito-fondo: #064e3b;  /* green-950 */
+  --color-advertencia: #fbbf24;  /* amber-400 */
+  --color-advertencia-fondo: #78350f; /* amber-950 */
+  --color-error: #f87171;        /* red-400 */
+  --color-error-fondo: #7f1d1d;  /* red-950 */
+  
+  /* Sombras más visibles en fondo oscuro */
+  --sombra-sm: 0 1px 2px 0 rgb(0 0 0 / 0.3);
+  --sombra-md: 0 4px 6px -1px rgb(0 0 0 / 0.4), 0 2px 4px -2px rgb(0 0 0 / 0.3);
+  --sombra-lg: 0 10px 15px -3px rgb(0 0 0 / 0.4), 0 4px 6px -4px rgb(0 0 0 / 0.3);
+}
+
+/* Respeta la preferencia del sistema si NO hay data-theme explícito */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --color-fondo: #0f172a;
+    --color-fondo-alt: #1e293b;
+    --color-texto: #f1f5f9;
+    --color-texto-muted: #94a3b8;
+    --color-borde: #334155;
+    --color-primario-claro: #1e3a5f;
+    --color-exito: #4ade80;
+    --color-exito-fondo: #064e3b;
+    --color-advertencia: #fbbf24;
+    --color-advertencia-fondo: #78350f;
+    --color-error: #f87171;
+    --color-error-fondo: #7f1d1d;
+    --sombra-sm: 0 1px 2px 0 rgb(0 0 0 / 0.3);
+    --sombra-md: 0 4px 6px -1px rgb(0 0 0 / 0.4), 0 2px 4px -2px rgb(0 0 0 / 0.3);
+    --sombra-lg: 0 10px 15px -3px rgb(0 0 0 / 0.4), 0 4px 6px -4px rgb(0 0 0 / 0.3);
+  }
+}
+
+/* ============================================================================
+   3. ESTILOS BASE GLOBALES — Se aplican a toda la app
+   ============================================================================ */
+
+html {
+  font-size: 16px; /* 1rem = 16px base */
+  -webkit-text-size-adjust: 100%; /* Evita zoom automático en iOS */
+}
+
+body {
+  font-family: var(--fuente-familia);
+  font-size: var(--fuente-tamano-base);
+  line-height: var(--fuente-line-height);
+  color: var(--color-texto);
+  background-color: var(--color-fondo);
+  min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Tipografía responsive: escala fluida sin media queries complejas */
+/* clamp(min, preferred, max) — crece entre 320px y 1280px de viewport */
+h1 { font-size: clamp(1.75rem, 1.5rem + 2vw, 2.5rem); font-weight: var(--fuente-peso-semibold); line-height: 1.2; }
+h2 { font-size: clamp(1.5rem, 1.25rem + 1.5vw, 2rem); font-weight: var(--fuente-peso-semibold); line-height: 1.3; }
+h3 { font-size: clamp(1.25rem, 1.125rem + 1vw, 1.5rem); font-weight: var(--fuente-peso-semibold); line-height: 1.4; }
+h4 { font-size: clamp(1.125rem, 1rem + 0.5vw, 1.25rem); font-weight: var(--fuente-peso-semibold); line-height: 1.4; }
+
+p { margin-bottom: var(--espacio-md); }
+
+a {
+  color: var(--color-primario);
+  text-decoration: none;
+  transition: color var(--transicion-rapida);
+}
+a:hover, a:focus { color: var(--color-primario-hover); }
+a:focus-visible { outline: 2px solid var(--color-primario); outline-offset: 2px; border-radius: var(--radio-sm); }
+
+/* Imágenes fluidas por defecto */
+img, picture, video, canvas, svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+/* Formularios: herencia de fuente y reset mínimo */
+input, button, select, textarea {
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  color: inherit;
+}
+
+/* Botones: reset visual, estilos en componentes */
+button {
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 0;
+}
+
+/* Accesibilidad: focus visible solo para teclado */
+:focus:not(:focus-visible) { outline: none; }
+:focus-visible {
+  outline: 2px solid var(--color-primario);
+  outline-offset: 2px;
+}
+
+/* Skip link para accesibilidad (salta al contenido principal) */
+.skip-link {
+  position: absolute;
+  top: -100%;
+  left: var(--espacio-md);
+  padding: var(--espacio-sm) var(--espacio-md);
+  background: var(--color-primario);
+  color: white;
+  border-radius: var(--radio-md);
+  z-index: var(--z-tooltip);
+  transition: top var(--transicion-rapida);
+}
+.skip-link:focus { top: var(--espacio-md); }
+
+/* Utilidades de layout */
+.container {
+  width: 100%;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 0 var(--espacio-md);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Animación de entrada suave para páginas (fade-in) */
+@keyframes fade-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.page-enter {
+  animation: fade-in var(--transicion-normal) ease-out forwards;
+}
+
+/* Scrollbar sutil en navegadores WebKit */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--color-borde); border-radius: var(--radio-full); }
+::-webkit-scrollbar-thumb:hover { background: var(--color-texto-muted); }
+
+/* Selección de texto */
+::selection {
+  background: var(--color-primario-claro);
+  color: var(--color-primario);
+}

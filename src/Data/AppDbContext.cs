@@ -31,6 +31,7 @@ public class AppDbContext : DbContext
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<TotpSecret> TotpSecrets => Set<TotpSecret>();
     public DbSet<Alerta> Alertas => Set<Alerta>();
+    public DbSet<SuscripcionPush> SuscripcionesPush => Set<SuscripcionPush>();
     public DbSet<BarcodeSequence> BarcodeSequences => Set<BarcodeSequence>();
     public DbSet<ReservaStock> ReservasStock => Set<ReservaStock>();
     public DbSet<Pedido> Pedidos => Set<Pedido>();
@@ -169,6 +170,19 @@ public class AppDbContext : DbContext
             e.Property(x => x.Tipo).HasMaxLength(50).IsRequired(); 
             e.Property(x => x.Mensaje).HasMaxLength(1000).IsRequired(); 
             e.Property(x => x.FechaUtc).IsRequired();
+        });
+
+        // SuscripcionPush (p7e): Web Push VAPID subscriptions
+        b.Entity<SuscripcionPush>(e =>
+        {
+            Tenant(e);
+            e.HasIndex(x => new { x.SucursalId, x.UsuarioId });
+            e.HasIndex(x => x.Endpoint).IsUnique(); // Un endpoint por suscripción global
+            e.Property(x => x.Endpoint).HasMaxLength(500).IsRequired();
+            e.Property(x => x.P256dh).HasMaxLength(100).IsRequired(); // base64url ~88 chars
+            e.Property(x => x.Auth).HasMaxLength(50).IsRequired();    // base64url ~24 chars
+            e.HasOne(x => x.Usuario).WithMany().HasForeignKey(x => x.UsuarioId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.Sucursal).WithMany().HasForeignKey(x => x.SucursalId).OnDelete(DeleteBehavior.Restrict);
         });
 
         b.Entity<BarcodeSequence>(e =>

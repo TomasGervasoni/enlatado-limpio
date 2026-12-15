@@ -195,6 +195,86 @@ namespace Ecommerce.Data.Migrations
                     b.ToTable("Cajas");
                 });
 
+            modelBuilder.Entity("Ecommerce.Domain.Entities.CambioTalle", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime?>("Actualizado")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal>("CantidadDevuelta")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<decimal>("CantidadVendida")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<DateTime>("Creado")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal>("DiferenciaPrecio")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<DateTime>("Fecha")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("MovimientoDevolucionId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("MovimientoVentaId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Observaciones")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<decimal>("PrecioDevuelta")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal>("PrecioVendida")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<int>("SucursalId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("UsuarioId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("VarianteDevueltaId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("VarianteVendidaId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasAlternateKey("Id", "SucursalId");
+
+                    b.HasIndex("SucursalId");
+
+                    b.HasIndex("UsuarioId");
+
+                    b.HasIndex("VarianteDevueltaId");
+
+                    b.HasIndex("VarianteVendidaId");
+
+                    b.HasIndex("MovimientoDevolucionId", "SucursalId");
+
+                    b.HasIndex("MovimientoVentaId", "SucursalId");
+
+                    b.HasIndex("SucursalId", "Fecha");
+
+                    b.ToTable("CambiosTalle");
+                });
+
             modelBuilder.Entity("Ecommerce.Domain.Entities.Cliente", b =>
                 {
                     b.Property<int>("Id")
@@ -346,6 +426,110 @@ namespace Ecommerce.Data.Migrations
                     b.HasIndex("CompraId", "SucursalId");
 
                     b.ToTable("ComprasDetalle");
+                });
+
+            modelBuilder.Entity("Ecommerce.Domain.Entities.ConteoFisico", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime?>("Actualizado")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("Creado")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Estado")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<DateTime>("FechaApertura")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("FechaCierre")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Observaciones")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<string>("StockSnapshotJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<int>("SucursalId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("UsuarioId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SucursalId");
+
+                    b.HasIndex("UsuarioId");
+
+                    b.HasIndex("SucursalId", "Estado");
+
+                    b.HasIndex("SucursalId", "FechaApertura");
+
+                    b.ToTable("ConteosFisicos");
+                });
+
+            modelBuilder.Entity("Ecommerce.Domain.Entities.ConteoFisicoItem", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime?>("Actualizado")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal>("CantidadContada")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<int>("ConteoFisicoId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("Creado")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("ProductoId")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("StockSistema")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<int>("SucursalId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("VarianteId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SucursalId");
+
+                    b.HasIndex("VarianteId");
+
+                    b.HasIndex("ConteoFisicoId", "SucursalId");
+
+                    b.HasIndex("ProductoId", "SucursalId");
+
+                    b.HasIndex("SucursalId", "ConteoFisicoId");
+
+                    b.HasIndex("ConteoFisicoId", "ProductoId", "VarianteId")
+                        .IsUnique();
+
+                    b.ToTable("ConteoFisicoItems");
                 });
 
             modelBuilder.Entity("Ecommerce.Domain.Entities.CuentaCorrienteMovimiento", b =>
@@ -1105,6 +1289,55 @@ namespace Ecommerce.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Ecommerce.Domain.Entities.SuscripcionPush", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime?>("Actualizado")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Auth")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<DateTime>("Creado")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Endpoint")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("P256dh")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<int>("SucursalId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("UsuarioId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Endpoint")
+                        .IsUnique();
+
+                    b.HasIndex("SucursalId");
+
+                    b.HasIndex("UsuarioId");
+
+                    b.HasIndex("SucursalId", "UsuarioId");
+
+                    b.ToTable("SuscripcionesPush");
+                });
+
             modelBuilder.Entity("Ecommerce.Domain.Entities.TotpSecret", b =>
                 {
                     b.Property<int>("Id")
@@ -1443,6 +1676,59 @@ namespace Ecommerce.Data.Migrations
                     b.Navigation("Sucursal");
                 });
 
+            modelBuilder.Entity("Ecommerce.Domain.Entities.CambioTalle", b =>
+                {
+                    b.HasOne("Ecommerce.Domain.Entities.Sucursal", "Sucursal")
+                        .WithMany()
+                        .HasForeignKey("SucursalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Ecommerce.Domain.Entities.Usuario", "Usuario")
+                        .WithMany()
+                        .HasForeignKey("UsuarioId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Ecommerce.Domain.Entities.Variante", "VarianteDevuelta")
+                        .WithMany()
+                        .HasForeignKey("VarianteDevueltaId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Ecommerce.Domain.Entities.Variante", "VarianteVendida")
+                        .WithMany()
+                        .HasForeignKey("VarianteVendidaId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Ecommerce.Domain.Entities.MovimientoStock", "MovimientoDevolucion")
+                        .WithMany()
+                        .HasForeignKey("MovimientoDevolucionId", "SucursalId")
+                        .HasPrincipalKey("Id", "SucursalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Ecommerce.Domain.Entities.MovimientoStock", "MovimientoVenta")
+                        .WithMany()
+                        .HasForeignKey("MovimientoVentaId", "SucursalId")
+                        .HasPrincipalKey("Id", "SucursalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("MovimientoDevolucion");
+
+                    b.Navigation("MovimientoVenta");
+
+                    b.Navigation("Sucursal");
+
+                    b.Navigation("Usuario");
+
+                    b.Navigation("VarianteDevuelta");
+
+                    b.Navigation("VarianteVendida");
+                });
+
             modelBuilder.Entity("Ecommerce.Domain.Entities.Cliente", b =>
                 {
                     b.HasOne("Ecommerce.Domain.Entities.Sucursal", "Sucursal")
@@ -1494,6 +1780,53 @@ namespace Ecommerce.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("Compra");
+
+                    b.Navigation("Producto");
+
+                    b.Navigation("Variante");
+                });
+
+            modelBuilder.Entity("Ecommerce.Domain.Entities.ConteoFisico", b =>
+                {
+                    b.HasOne("Ecommerce.Domain.Entities.Sucursal", "Sucursal")
+                        .WithMany()
+                        .HasForeignKey("SucursalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Ecommerce.Domain.Entities.Usuario", "Usuario")
+                        .WithMany()
+                        .HasForeignKey("UsuarioId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Sucursal");
+
+                    b.Navigation("Usuario");
+                });
+
+            modelBuilder.Entity("Ecommerce.Domain.Entities.ConteoFisicoItem", b =>
+                {
+                    b.HasOne("Ecommerce.Domain.Entities.Variante", "Variante")
+                        .WithMany()
+                        .HasForeignKey("VarianteId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Ecommerce.Domain.Entities.ConteoFisico", "ConteoFisico")
+                        .WithMany("Items")
+                        .HasForeignKey("ConteoFisicoId", "SucursalId")
+                        .HasPrincipalKey("Id", "SucursalId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Ecommerce.Domain.Entities.Producto", "Producto")
+                        .WithMany()
+                        .HasForeignKey("ProductoId", "SucursalId")
+                        .HasPrincipalKey("Id", "SucursalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("ConteoFisico");
 
                     b.Navigation("Producto");
 
@@ -1682,6 +2015,25 @@ namespace Ecommerce.Data.Migrations
                     b.Navigation("Empresa");
                 });
 
+            modelBuilder.Entity("Ecommerce.Domain.Entities.SuscripcionPush", b =>
+                {
+                    b.HasOne("Ecommerce.Domain.Entities.Sucursal", "Sucursal")
+                        .WithMany()
+                        .HasForeignKey("SucursalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Ecommerce.Domain.Entities.Usuario", "Usuario")
+                        .WithMany()
+                        .HasForeignKey("UsuarioId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Sucursal");
+
+                    b.Navigation("Usuario");
+                });
+
             modelBuilder.Entity("Ecommerce.Domain.Entities.TotpSecret", b =>
                 {
                     b.HasOne("Ecommerce.Domain.Entities.Usuario", "Usuario")
@@ -1802,6 +2154,11 @@ namespace Ecommerce.Data.Migrations
             modelBuilder.Entity("Ecommerce.Domain.Entities.Compra", b =>
                 {
                     b.Navigation("Detalles");
+                });
+
+            modelBuilder.Entity("Ecommerce.Domain.Entities.ConteoFisico", b =>
+                {
+                    b.Navigation("Items");
                 });
 
             modelBuilder.Entity("Ecommerce.Domain.Entities.Empresa", b =>

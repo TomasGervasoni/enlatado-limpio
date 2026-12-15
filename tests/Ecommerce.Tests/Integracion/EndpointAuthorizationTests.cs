@@ -30,7 +30,13 @@ public sealed class EndpointAuthorizationTests
                 || pattern.EndsWith("/refresh", StringComparison.OrdinalIgnoreCase)
                 || pattern.EndsWith("/logout", StringComparison.OrdinalIgnoreCase)
                 // Pedidos públicos (e-commerce checkout)
-                || pattern.StartsWith("/api/v1/pedidos/", StringComparison.OrdinalIgnoreCase);
+                || pattern.StartsWith("/api/v1/pedidos/", StringComparison.OrdinalIgnoreCase)
+                // VAPID public key (necesario antes de suscribirse a push)
+                || pattern.EndsWith("/vapid-public-key", StringComparison.OrdinalIgnoreCase)
+                // SPA fallback routes (sirven frontend estático, son públicos)
+                || pattern.StartsWith("/caja/", StringComparison.OrdinalIgnoreCase)
+                || pattern.StartsWith("/dueno/", StringComparison.OrdinalIgnoreCase)
+                || pattern.StartsWith("/tienda/", StringComparison.OrdinalIgnoreCase);
             if (publico) continue;
 
             // Verificar que tiene ALGUNA autorización (policy, roles, schemes, o solo RequireAuthorization())

@@ -1,26 +1,77 @@
-# EnlatadoLimpio — plantilla de tienda (API .NET + PostgreSQL)
+# Ecommerce Enlatado
 
-Base reutilizable para tiendas: API multi-sucursal (productos, ventas, caja, pedidos, pagos, ARCA, reportes) con JWT, Docker y tests.
+Sistema de gestión comercial "enlatado" (producto, no consultoría) para locales físicos de Argentina: kioscos, almacenes, indumentaria con variantes talle/color, ferretería.
 
-## Arranque
-1. `cp .env.example .env` y `bash scripts/dev-secrets.sh` (genera secretos en `./secrets/`).
-2. `docker compose up -d` (API + Postgres).
-3. `bash scripts/crear-admin.sh` para el primer usuario.
-4. Salud: `GET /health`. Contrato: `spec/openapi.yaml`.
+**Stack**: ASP.NET Core 11 Minimal APIs + EF Core + PostgreSQL 16 + Vanilla JS (Vite, PWA)  
+**Arquitectura**: Multi-tenant por sucursal con Row-Level Security nativo en PostgreSQL
 
-## Verificar
-`dotnet build Ecommerce.sln` y `dotnet test Ecommerce.sln` (los de integración usan Docker/Testcontainers).
+---
 
-## Sitio público (`src/Api/wwwroot/`)
-Placeholder estático servido por la API: `index.html` (meta, Open Graph, JSON-LD, CSS inline), `favicon.svg`, `404.html`, `robots.txt`, `sitemap.xml`.
-Al crear un cliente, reemplazar `NOMBRE-TIENDA`, `DESCRIPCION-TIENDA` y `TU-DOMINIO` y agregar `og.png` (1200×630).
+## Qué incluye
 
-## Checklist por cliente (checklist-web-cliente)
-- [ ] Placeholders reemplazados (`grep -r "TU-DOMINIO\|NOMBRE-TIENDA" src/Api/wwwroot`)
-- [ ] `og.png` 1200×630 subido
-- [ ] Responsive probado en 360 px y escritorio
-- [ ] LCP ≤ 2,5 s (Lighthouse), imágenes WebP/AVIF con `width/height`
-- [ ] Sitemap enviado a Search Console
-- [ ] Revisión legal AR (defensa del consumidor, datos personales)
+- **4 apps en 1**: API backend + 3 SPAs PWA (Tienda pública, Caja POS, Panel Dueño)
+- **Stock sólido**: Reglas claras, `StockService` única vía, movimientos auditados, reservas online, conteo físico, cambio de talle
+- **Pagos**: MercadoPago Checkout Pro + QR, webhook con validación HMAC-SHA256 e idempotencia
+- **Facturación ARCA (ex AFIP)**: WSAA/WSFEv1, Factura A/B/C, NC A/B/C, punto de venta por sucursal
+- **Web Push VAPID**: Avisos stock mínimo y pedidos sin stock sin servicio externo
+- **Auth seguro**: Argon2id, JWT RS256 (15min), Refresh Token rotativo (30d), TOTP 2FA obligatorio Admin
+- **Códigos de barras**: EAN-13 fábrica, internos (prefijo 29), balanza (PLU+peso), escaneo unificado
+- **Despliegue**: Docker Compose (dev + on-prem), multi-stage Dockerfile non-root, Caddy TLS automático
 
-Más: `docs/`, `ECOMMERCE-ENLATADO-SPEC.md`, `RESINCRONIZAR.md`.
+---
+
+## Cómo correr en desarrollo
+
+```bash
+# Prerrequisitos: Docker Desktop, .NET 11 SDK, Node.js 22+
+
+# 1. Generar secrets (una vez)
+./scripts/dev-secrets.sh
+
+# 2. Levantar stack completo (PostgreSQL + Migrator + API)
+docker compose up -d --build
+
+# 3. Crear usuario administrador (lee password desde secret)
+docker compose exec api dotnet Api.dll crear-admin
+
+# 4. (Opcional) Seed datos demo: 2 sucursales, usuarios, productos con EAN-13 válidos
+./scripts/seed-dev.sh
+
+# 5. Acceder a las apps
+#    API Health:     http://localhost:8080/health
+#    Tienda (pwa):   http://localhost:8080/tienda/
+#    Caja (POS):     http://localhost:8080/caja/
+#    Dueño (admin):  http://localhost:8080/dueno/
+```
+
+## Tests
+
+```bash
+# Backend (xUnit + Testcontainers PostgreSQL real)
+dotnet test Ecommerce.sln
+
+# Frontend (Vitest + jsdom)
+npm --prefix src/Web test
+npm --prefix src/Web run build   # Genera en src/Api/wwwroot/
+```
+
+---
+
+## Documentación técnica completa
+
+📄 **[ENLATADO.md](ENLATADO.md)** — Documento exhaustivo para otro asistente de IA: modelo de datos, módulos, stack exacto, árbol de carpetas, reglas de stock, códigos de barras, web push, pagos, ARCA, seguridad, RLS, secretos, tests, despliegue on-prem, licencias, qué está hecho/qué falta, y criterio de empaquetado.
+
+---
+
+## Despliegue on-prem (licencia perpetua)
+
+Ver guía completa: [`docs/despliegue/on-prem-guide.md`](docs/despliegue/on-prem-guide.md)
+
+Incluye: hardware, firewall, Docker, secrets, Caddy, primer admin, ARCA/MP/VAPID, backup, monitoreo, hardening checklist.
+
+---
+
+## Licencia
+
+Código propietario — Licencia perpetua por local / SaaS mensual.  
+Dependencias: solo MIT / Apache-2.0 (ver `docs/build/LICENCIAS.md`).

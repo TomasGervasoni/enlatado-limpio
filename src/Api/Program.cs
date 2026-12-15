@@ -7,12 +7,15 @@ using Ecommerce.Data;
 using Ecommerce.Api.Security;
 using Ecommerce.Api.Services.Arca;
 using Ecommerce.Api.Services.Barcodes;
+using Ecommerce.Api.Services.Notificaciones;
 using Ecommerce.Api.Services.Pagos;
 using Ecommerce.Api.Services.Stock;
+using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using Microsoft.Net.Http.Headers;
 using Npgsql;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -34,6 +37,7 @@ builder.Services.Configure<StockOptions>(builder.Configuration.GetSection(StockO
 builder.Services.AddScoped<StockService>();
 builder.Services.AddHostedService<ReservaExpirationService>();
 builder.Services.AddBarcodeServices(builder.Configuration);
+builder.Services.AddNotificationServices(builder.Configuration);
 
 // Configurar JSON para manejar ciclos en entidades (Venta -> Caja -> Ventas)
 builder.Services.ConfigureHttpJsonOptions(options =>
@@ -67,6 +71,77 @@ builder.Services.AddScoped<AppDbContext>(sp =>
 
 var app = builder.Build();
 
+// =============================================================================
+// MIDDLEWARE DE ARCHIVOS ESTÁTICOS (Frontend Vite build en wwwroot)
+// =============================================================================
+// Headers de seguridad para todo el pipeline
+app.Use(async (context, next) =>
+{
+    // CSP: permite scripts/estilos solo del mismo origen + inline styles (para variables CSS dinámicas)
+    // NOTA: 'unsafe-inline' en style-src es necesario porque apply-brand.js setea variables via style.setProperty
+    // que genera <style> inline. Alternative: usar CSS custom properties en hoja externa.
+    context.Response.Headers[HeaderNames.ContentSecurityPolicy] = 
+        "default-src 'self'; " +
+        "script-src 'self'; " +
+        "style-src 'self' 'unsafe-inline'; " +  // unsafe-inline para variables CSS dinámicas
+        "img-src 'self' data:; " +
+        "font-src 'self' data:; " +
+        "connect-src 'self'; " +
+        "frame-ancestors 'none'; " +
+        "base-uri 'self'; " +
+        "form-action 'self'";
+    
+    // Headers de seguridad adicionales
+    context.Response.Headers[HeaderNames.XContentTypeOptions] = "nosniff";
+    context.Response.Headers[HeaderNames.XFrameOptions] = "DENY";
+    context.Response.Headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
+    context.Response.Headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()";
+    
+    await next();
+});
+
+// Servir archivos estáticos de wwwroot (generado por Vite build)
+// UseStaticFiles antes de UseRouting/UseAuth para que archivos públicos no requieran auth
+var staticFileOptions = new StaticFileOptions
+{
+    OnPrepareResponse = ctx =>
+    {
+        // Cache busting: Vite genera hashes en nombres de archivo, cache largo para assets hasheados
+        var path = ctx.File.Name;
+        if (path.Contains('-') && (path.EndsWith(".js") || path.EndsWith(".css") || path.EndsWith(".png") || path.EndsWith(".svg") || path.EndsWith(".ico")))
+        {
+            // Assets con hash: cache 1 año, inmutable
+            ctx.Context.Response.Headers[HeaderNames.CacheControl] = "public, max-age=31536000, immutable";
+        }
+        else if (path.EndsWith(".html") || path.EndsWith(".webmanifest"))
+        {
+            // HTML y manifest: no cache (siempre fresco)
+            ctx.Context.Response.Headers[HeaderNames.CacheControl] = "no-cache, no-store, must-revalidate";
+        }
+        else
+        {
+            // Otros: cache corto
+            ctx.Context.Response.Headers[HeaderNames.CacheControl] = "public, max-age=3600";
+        }
+        
+        // Security headers adicionales para archivos estáticos
+        ctx.Context.Response.Headers[HeaderNames.XContentTypeOptions] = "nosniff";
+    }
+};
+
+app.UseStaticFiles(staticFileOptions);
+
+// Default files (index.html) para rutas /caja/, /dueno/, /tienda/
+app.UseDefaultFiles(new DefaultFilesOptions
+{
+    DefaultFileNames = new[] { "index.html" }
+});
+
+// Mapear rutas SPA a sus index.html (fallback para client-side routing si se añade luego)
+app.MapFallbackToFile("/caja/{**path}", "/caja/index.html");
+app.MapFallbackToFile("/dueno/{**path}", "/dueno/index.html");
+app.MapFallbackToFile("/tienda/{**path}", "/tienda/index.html");
+
 // COMANDOS CLI (deben ejecutarse ANTES de app.Run para poder salir)
 // Si args[0] == "crear-admin" o "crear-usuario", ejecuta el comando y sale con el código de retorno.
 if (args.Length > 0)
@@ -86,12 +161,11 @@ if (args.Length > 0)
     }
 }
 
-app.UseDefaultFiles();
-app.UseStaticFiles();
 app.UseAuthModule();
 app.MapHealthChecks("/health");
 foreach (var module in Assembly.GetExecutingAssembly().GetTypes()
-    .Where(type => !type.IsAbstract && !type.IsInterface && typeof(IEndpointModule).IsAssignableFrom(type)))
+    .Where(type => !type.IsAbstract && !type.IsInterface && typeof(IEndpointModule).IsAssignableFrom(type))
+    .Where(type => ModulosActivos.EstaActivo(type, app.Configuration)))
 {
     var map = module.GetMethod("Map", BindingFlags.Public | BindingFlags.Static);
     map?.Invoke(null, [app]);
