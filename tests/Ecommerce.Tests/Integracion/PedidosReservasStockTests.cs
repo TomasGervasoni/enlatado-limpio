@@ -130,6 +130,41 @@ public sealed class PedidosReservasStockTests : IAsyncLifetime
         Assert.Equal(3m, reserva.Cantidad);
     }
 
+    [SkippableFact]
+    public async Task Checkout_IgnoraPrecioDelCliente_UsaPrecioDelServidor()
+    {
+        Skip.If(!DockerDisponible, "Docker no disponible");
+
+        await using var factory = new TestFactory(_connectionString!);
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        (scope.ServiceProvider.GetRequiredService<ITenantContext>() as TestTenantContext)!.SucursalId = 1;
+        var product = new Producto { SucursalId = 1, Codigo = $"PRC-{Guid.NewGuid():N}"[..12], Nombre = "Precio servidor", PrecioLista = 100, PrecioCosto = 50, StockActual = 10, Unidad = UnidadMedida.Unidad };
+        db.Productos.Add(product);
+        await db.SaveChangesAsync();
+
+        using var client = factory.CreateClient();
+        var response = await client.PostAsJsonAsync("/api/v1/pedidos/checkout", new
+        {
+            items = new[] { new { productoId = product.Id, cantidad = 3m, precioUnitario = 0m } },
+            clienteId = (int?)null,
+            referenciaPago = "precio-cliente"
+        });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var result = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(300m, result.GetProperty("total").GetDecimal());
+    }
+
+    [Fact]
+    public void RutasPublicas_SoloPedidosYCompartir()
+    {
+        Assert.True(Ecommerce.Api.Security.TenantMiddleware.EsRutaPublica("/api/v1/pedidos/catalogo"));
+        Assert.True(Ecommerce.Api.Security.TenantMiddleware.EsRutaPublica("/compartir/producto/6"));
+        Assert.False(Ecommerce.Api.Security.TenantMiddleware.EsRutaPublica("/api/v1/productos"));
+        Assert.False(Ecommerce.Api.Security.TenantMiddleware.EsRutaPublica("/api/v1/auth/login"));
+    }
+
     // ============================================================
     // TEST 2: Reserva vence y libera stock (BackgroundService)
     // ============================================================

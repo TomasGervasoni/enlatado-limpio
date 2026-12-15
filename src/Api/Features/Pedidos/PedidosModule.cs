@@ -146,7 +146,10 @@ public sealed class PedidosModule : IEndpointModule
                 continue;
             }
 
-            itemsValidados.Add((item, producto, variante));
+            // El precio lo pone el servidor (lista + extra de variante): el que manda el navegador se ignora,
+            // si no cualquiera podría comprar a $0 desde la consola del navegador.
+            var precioServidor = producto.PrecioLista + (variante?.PrecioExtra ?? 0m);
+            itemsValidados.Add((item with { PrecioUnitario = precioServidor }, producto, variante));
         }
 
         if (errores.Count > 0)
@@ -413,7 +416,7 @@ public sealed class PedidosModule : IEndpointModule
             .Select(p => new
             {
                 p.Id, p.Codigo, p.Nombre, p.Descripcion, p.ImagenUrl, p.PrecioLista,
-                p.TieneVariantes, p.Unidad,
+                p.TieneVariantes, p.Unidad, p.StockActual,
                 Variantes = p.Variantes
                     .Where(v => v.Activa)
                     .Select(v => new CatalogoVarianteResponse(
