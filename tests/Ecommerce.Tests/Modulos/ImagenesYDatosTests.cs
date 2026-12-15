@@ -66,4 +66,17 @@ public sealed class ImagenesYDatosTests
         Assert.Contains("Remera &lt;b&gt;", html);
         Assert.Contains("/tienda/#/producto/5", html);
     }
+
+    [Fact]
+    public void LeerFilas_UsesMapeoForForeignColumnNames()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "map-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var csv = Path.Combine(dir, "export.csv");
+        File.WriteAllText(csv, "sku_art,desc_corta,pvp,existencia\nZ9,Taza,250,12\n");
+        File.WriteAllText(Path.Combine(dir, "mapeo.json"), "{\"codigo\":\"sku_art\",\"nombre\":\"desc_corta\",\"precio\":\"pvp\",\"stock\":\"existencia\"}");
+
+        var f = ImportarDatosCommand.LeerFilas(csv, ImportarDatosCommand.LeerMapeo(Path.Combine(dir, "mapeo.json"))).Single();
+        Assert.Equal(("Z9", "Taza", 250m, 12m), (f.Codigo, f.Nombre, f.Precio, f.Stock));
+    }
 }
