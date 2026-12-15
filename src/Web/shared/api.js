@@ -259,10 +259,14 @@ export async function login(email, password, totpCode = null, rememberMe = false
  * Si es setup: backend marca TotpSecret.Verificado=true y devuelve 200
  * Si es login: backend devuelve tokens normales
  */
-export async function verifyTotp(code) {
+export async function verifyTotp(code, email = null, password = null) {
+  // Alta inicial: todavía no hay token, el servidor valida email + contraseña + código y devuelve los tokens.
+  const body = { code };
+  if (email && password) { body.email = email.trim().toLowerCase(); body.password = password; }
   const data = await request('/auth/2fa/verify', {
     method: 'POST',
-    body: JSON.stringify({ code })
+    body: JSON.stringify(body),
+    auth: !(email && password)
   });
   
   // Si venía de login 2FA, data trae tokens

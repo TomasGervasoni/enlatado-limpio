@@ -29,6 +29,7 @@ import { login, logout, verifyTotp, getTotpSetup, onAuthChange } from './api.js'
 // Estado interno de la pantalla de login
 let currentStep = 'credentials'; // 'credentials' | 'totp' | 'totp-setup'
 let currentEmail = '';
+let currentPassword = ''; // solo en memoria, para completar el alta del 2FA
 let abortController = null;
 
 /**
@@ -152,7 +153,8 @@ function renderCredentialsStep(form, { title, onSuccess }) {
   setTimeout(() => emailField.input.focus(), 0);
   
   // Handler submit
-  form.addEventListener('submit', async (e) => {
+  if (form._alEnviar) form.removeEventListener('submit', form._alEnviar); // un solo handler por paso
+  form.addEventListener('submit', form._alEnviar = async (e) => {
     e.preventDefault();
     clearFieldError(emailField);
     clearFieldError(passwordField);
@@ -173,6 +175,7 @@ function renderCredentialsStep(form, { title, onSuccess }) {
         // Backend exige 2FA: ir al paso TOTP
         currentStep = 'totp';
         currentEmail = emailField.input.value.trim();
+        currentPassword = passwordField.input.value;
         renderTotpStep(form, { title, onSuccess, isSetup: false });
       } else {
         // Login exitoso
@@ -183,7 +186,9 @@ function renderCredentialsStep(form, { title, onSuccess }) {
         // Error especial: requiere 2FA pero no se envió código (primer login con 2FA activado)
         currentStep = 'totp';
         currentEmail = emailField.input.value.trim();
-        renderTotpStep(form, { title, onSuccess, isSetup: false, totpSetup: err.totpSetup });
+        currentPassword = passwordField.input.value;
+        // Con totpSetup es la primera vez (hay que escanear el QR); sin él, el usuario ya tiene 2FA y solo falta el código.
+        renderTotpStep(form, { title, onSuccess, isSetup: !!err.totpSetup, totpSetup: err.totpSetup });
       } else {
         errorBox.hidden = false;
         errorBox.textContent = err.message || 'Error al iniciar sesión';
@@ -277,7 +282,8 @@ function renderTotpStep(form, { title, onSuccess, isSetup, totpSetup }) {
   
   setTimeout(() => totpField.input.focus(), 0);
   
-  form.addEventListener('submit', async (e) => {
+  if (form._alEnviar) form.removeEventListener('submit', form._alEnviar); // un solo handler por paso
+  form.addEventListener('submit', form._alEnviar = async (e) => {
     e.preventDefault();
     clearFieldError(totpField);
     errorBox.hidden = true;
@@ -286,16 +292,11 @@ function renderTotpStep(form, { title, onSuccess, isSetup, totpSetup }) {
     submitBtn.textContent = isSetup ? 'Activando...' : 'Verificando...';
     
     try {
-      await verifyTotp(totpField.input.value.trim());
-      if (isSetup) {
-        // Setup completado: volver a login normal
-        currentStep = 'credentials';
-        renderCredentialsStep(form, { title, onSuccess });
-      } else {
-        // Login 2FA completado: éxito
-        const user = getTotpSetup() ? null : null; // getUser() está en api.js
-        onSuccess?.(null); // El listener onAuthChange ya notificará el user
-      }
+      const codigo = totpField.input.value.trim();
+      if (isSetup) await verifyTotp(codigo, currentEmail, currentPassword); // activa el 2FA y entra
+      else await login(currentEmail, currentPassword, codigo);               // usuario con 2FA ya activo
+      currentPassword = '';
+      onSuccess?.(null); // El listener onAuthChange ya notificará el user
     } catch (err) {
       errorBox.hidden = false;
       errorBox.textContent = err.message || 'Código inválido';

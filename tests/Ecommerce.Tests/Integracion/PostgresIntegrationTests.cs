@@ -1041,6 +1041,43 @@ public sealed class PostgresIntegrationTests : IAsyncLifetime
         Assert.True(hasher.Verify(adminPassword, userCheck.PasswordHash));
     }
 
+    [Xunit.SkippableFactAttribute]
+    public async Task Admin_AltaInicial2FA_SinToken_EntraYLuegoLoginPideCodigo()
+    {
+        Xunit.Skip.If(!DockerDisponible, "Docker no disponible");
+
+        await using var factory = new TestFactory(_connectionString!);
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var hasher = scope.ServiceProvider.GetRequiredService<PasswordHasher>();
+        var email = "alta2fa@test.invalid";
+        var password = "Alta2fa-Pass-123!";
+        db.Usuarios.Add(new Usuario { Id = 101, EmpresaId = 1, SucursalId = 1, Email = email, PasswordHash = hasher.Hash(password), NombreCompleto = "Alta 2FA", Rol = RolTipo.Admin, Activo = true, Requiere2FA = true, Creado = DateTime.UtcNow });
+        await db.SaveChangesAsync();
+        using var client = factory.CreateClient();
+
+        // 1) Primer login: devuelve el secreto para escanear (sin tokens)
+        var login1 = await (await client.PostAsJsonAsync("/api/v1/auth/login", new { email, password })).Content.ReadFromJsonAsync<JsonElement>();
+        var secret = login1.GetProperty("totpSetup").GetProperty("secret").GetString()!;
+        string Codigo() => new OtpNet.Totp(OtpNet.Base32Encoding.ToBytes(secret), step: 30, totpSize: 6).ComputeTotp();
+
+        // 2) El alta se completa SIN token, con email + contraseña + código, y ya entrega la sesión
+        var verifyMal = await client.PostAsJsonAsync("/api/v1/auth/2fa/verify", new { code = Codigo(), email, password = "otra-clave" });
+        Assert.Equal(HttpStatusCode.Unauthorized, verifyMal.StatusCode);
+        var verify = await client.PostAsJsonAsync("/api/v1/auth/2fa/verify", new { code = Codigo(), email, password });
+        Assert.Equal(HttpStatusCode.OK, verify.StatusCode);
+        var tokens = await verify.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.False(string.IsNullOrEmpty(tokens.GetProperty("accessToken").GetString()));
+
+        // 3) Con el 2FA activo, login sin código pide el código (200 requires2FA, sin secreto); con código entra
+        var sinCodigo = await (await client.PostAsJsonAsync("/api/v1/auth/login", new { email, password })).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(sinCodigo.GetProperty("requires2FA").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, sinCodigo.GetProperty("totpSetup").ValueKind);
+        var conCodigo = await client.PostAsJsonAsync("/api/v1/auth/login", new { email, password, totpCode = Codigo() });
+        Assert.Equal(HttpStatusCode.OK, conCodigo.StatusCode);
+        Assert.False(string.IsNullOrEmpty((await conCodigo.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("accessToken").GetString()));
+    }
+
     /// <summary>
     /// Test: Aislamiento entre sucursales - usuario sucursal 2 no ve productos sucursal 1.
     /// Usa el comando crear-usuario (simulado) para crear vendedor en sucursal 2.

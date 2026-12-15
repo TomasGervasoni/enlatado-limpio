@@ -20,8 +20,8 @@ public sealed class CompartirModule : IEndpointModule
             .Select(x => new { x.Id, x.Nombre, x.Descripcion, x.ImagenUrl, x.PrecioLista }).FirstOrDefaultAsync(ct);
         if (p is null) return Results.NotFound();
 
-        // Sitio:UrlBase fija el dominio real y evita armar URLs con el header Host que manda el visitante.
-        var baseUrl = config["Sitio:UrlBase"]?.TrimEnd('/') is { Length: > 0 } fija ? fija : $"{ctx.Request.Scheme}://{ctx.Request.Host}";
+        // Si no hay dominio configurado, los enlaces quedan relativos y no confían en el header Host.
+        var baseUrl = config["Sitio:UrlBase"]?.TrimEnd('/') ?? "";
         return Results.Content(Html(baseUrl, p.Id, p.Nombre, p.Descripcion, p.ImagenUrl, p.PrecioLista), "text/html; charset=utf-8");
     }
 
@@ -41,7 +41,7 @@ public sealed class CompartirModule : IEndpointModule
             <meta property="og:title" content="{E(nombre)}">
             <meta property="og:description" content="{E(desc)}">
             <meta property="og:image" content="{E(imagen)}">
-            <meta property="og:url" content="{E(baseUrl)}/compartir/producto/{id}">
+            {(string.IsNullOrEmpty(baseUrl) ? "" : $"<meta property=\"og:url\" content=\"{E(baseUrl)}/compartir/producto/{id}\">")}
             <meta name="twitter:card" content="summary_large_image">
             <meta http-equiv="refresh" content="0; url={E(destino)}">
             <link rel="canonical" href="{E(destino)}"></head>

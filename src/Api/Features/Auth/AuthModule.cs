@@ -14,7 +14,7 @@ namespace Ecommerce.Api.Features.Auth;
 public sealed record LoginRequest(string Email, string Password, string? TotpCode = null, bool RememberMe = false);
 public sealed record RefreshRequest(string RefreshToken);
 public sealed record LogoutRequest(string RefreshToken);
-public sealed record VerifyTotpRequest(string Code);
+public sealed record VerifyTotpRequest(string Code, string? Email = null, string? Password = null);
 public sealed record ChangePasswordRequest(string CurrentPassword, string NewPassword);
 public sealed record TokenResponse(string AccessToken, string RefreshToken, int ExpiresIn, bool Requires2FA = false, TotpSetup? TotpSetup = null);
 public sealed record TotpSetup(string Secret, string QrCodeUrl, string ManualEntryKey);
@@ -28,7 +28,7 @@ public sealed class AuthModule : IEndpointModule
         group.MapPost("/refresh", Refresh).AllowAnonymous().WithName("Auth_Refresh");
         group.MapPost("/logout", Logout).AllowAnonymous().WithName("Auth_Logout");
         group.MapPost("/2fa/setup", SetupTotp).RequireAuthorization().WithName("Auth_2faSetup");
-        group.MapPost("/2fa/verify", VerifyTotp).RequireAuthorization().WithName("Auth_2faVerify");
+        group.MapPost("/2fa/verify", VerifyTotp).AllowAnonymous().WithName("Auth_2faVerify");
         group.MapGet("/me", Me).RequireAuthorization().WithName("Auth_Me");
         group.MapPost("/change-password", ChangePassword).RequireAuthorization().WithName("Auth_ChangePassword");
     }
@@ -45,6 +45,7 @@ public sealed class AuthModule : IEndpointModule
             var setup = await auth.Setup(user, ct);
             return Results.Ok(new TokenResponse("", "", 0, true, setup));
         }
+        if (requireTotp && string.IsNullOrWhiteSpace(req.TotpCode)) return Results.Ok(new TokenResponse("", "", 0, true));
         if (requireTotp && (string.IsNullOrWhiteSpace(req.TotpCode) || !auth.VerifyCode(user.TotpSecret!.SecretBase32, req.TotpCode, user.TotpSecret.VentanaPermitida))) return Unauthorized();
         return Results.Ok(await auth.Issue(user, req.RememberMe, ct));
     }
@@ -69,14 +70,26 @@ public sealed class AuthModule : IEndpointModule
         return user is null ? Unauthorized() : Results.Ok(await auth.Setup(user, ct));
     }
 
-    private static async Task<IResult> VerifyTotp(VerifyTotpRequest req, ClaimsPrincipal principal, AuthOperations auth, CancellationToken ct)
+    // Alta inicial del 2FA: el login todavía no entregó tokens, así que se acepta email + contraseña + código.
+    // Con sesión iniciada (token) sigue valiendo como antes.
+    private static async Task<IResult> VerifyTotp(VerifyTotpRequest req, ClaimsPrincipal principal, AppDbContext db, PasswordHasher hasher, AuthOperations auth, CancellationToken ct)
     {
         if (req.Code is not { Length: 6 } || !req.Code.All(char.IsDigit)) return ApiProblemDetails.Validation("El código debe tener seis dígitos.");
-        var user = await auth.FindUser(principal, ct);
+        Usuario? user;
+        var conSesion = principal.Identity?.IsAuthenticated == true;
+        if (conSesion) user = await auth.FindUser(principal, ct);
+        else
+        {
+            if (string.IsNullOrWhiteSpace(req.Email) || string.IsNullOrWhiteSpace(req.Password)) return Unauthorized();
+            var email = req.Email.Trim().ToLowerInvariant();
+            user = await db.Usuarios.IgnoreQueryFilters().Include(u => u.TotpSecret).FirstOrDefaultAsync(u => u.Email.ToLower() == email && u.Activo, ct);
+            if (user is null || !hasher.Verify(req.Password, user.PasswordHash)) return Unauthorized();
+        }
+
         if (user is null || user.TotpSecret is null || !auth.VerifyCode(user.TotpSecret.SecretBase32, req.Code, user.TotpSecret.VentanaPermitida)) return Unauthorized();
         user.TotpSecret.Verificado = true; user.TotpSecret.VerificadoEn = DateTime.UtcNow;
         await auth.Save(ct);
-        return Results.Ok(new { message = "2FA activado correctamente." });
+        return conSesion ? Results.Ok(new { message = "2FA activado correctamente." }) : Results.Ok(await auth.Issue(user, false, ct));
     }
 
     private static async Task<IResult> Me(ClaimsPrincipal principal, AuthOperations auth, CancellationToken ct)

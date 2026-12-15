@@ -29,7 +29,17 @@ public static class ImagenService
         var webp = ConvertirAWebp(original);
         var dir = Path.Combine(mediaRoot, "productos", productoId.ToString());
         Directory.CreateDirectory(dir);
-        await File.WriteAllBytesAsync(Path.Combine(dir, "principal.webp"), webp, ct);
+        var destino = Path.Combine(dir, "principal.webp");
+        var temporal = Path.Combine(dir, $"principal.{Guid.NewGuid():N}.tmp");
+        try
+        {
+            await File.WriteAllBytesAsync(temporal, webp, ct);
+            File.Move(temporal, destino, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(temporal)) File.Delete(temporal);
+        }
         return $"/media/productos/{productoId}/principal.webp";
     }
 
