@@ -1,5 +1,0 @@
-User-agent: *
-Allow: /
-Disallow: /api/
-# Reemplazar TU-DOMINIO al desplegar
-Sitemap: https://TU-DOMINIO/sitemap.xml

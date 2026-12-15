@@ -29,6 +29,8 @@ export function showToast(message, type = 'info') {
 }
 
 /** @type {Map<string, { render: Function, requiresAuth: boolean, cleanup?: Function }>} */
+import { rutaPermitida, ocultarAccesosApagados, moduloActivo } from '../shared/modulos.js';
+
 const routes = new Map();
 
 /** @type {HTMLElement|null} */
@@ -86,8 +88,8 @@ async function handleHashChange() {
   const hash = window.location.hash || '#/inicio';
   const routeConfig = routes.get(hash);
 
-  if (!routeConfig) {
-    // Ruta no encontrada → redirigir a inicio
+  if (!routeConfig || !rutaPermitida(hash)) {
+    // Ruta inexistente o de un módulo apagado → volver al inicio
     window.location.hash = '#/inicio';
     return;
   }
@@ -113,6 +115,7 @@ async function handleHashChange() {
     const element = await routeConfig.render(user);
     appRoot.innerHTML = '';
     appRoot.appendChild(element);
+    ocultarAccesosApagados(appRoot);
     appRoot._currentCleanup = routeConfig.cleanup || null;
 
     if (onRouteChange) {
@@ -144,8 +147,7 @@ export function getNavigationRoutes() {
     { path: '#/avisos', label: 'Avisos', icon: '🔔', modulo: 'Notificaciones' },
   ];
   // Módulos apagados (Modulos:Desactivados): su pantalla no se muestra en el menú.
-  const apagados = (globalThis.__modulosOff || []).map(m => m.toLowerCase());
-  return navRoutes.filter(r => routes.has(r.path) && !(r.modulo && apagados.includes(r.modulo.toLowerCase())));
+  return navRoutes.filter(r => routes.has(r.path) && moduloActivo(r.modulo));
 }
 
 export default {

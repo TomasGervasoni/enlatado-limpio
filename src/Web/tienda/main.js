@@ -13,6 +13,7 @@ import { createCarritoPage } from './pages/carrito.js';
 import { createCheckoutPage } from './pages/checkout.js';
 import { createResultadoPage } from './pages/resultado.js';
 import { cart } from './cart.js';
+import { cargarModulosApagados, moduloActivo, mostrarNoDisponible } from '../shared/modulos.js';
 
 // Año en footer
 document.getElementById('year').textContent = new Date().getFullYear();
@@ -22,8 +23,14 @@ loadAndApplyBrand().then(({ applied }) => {
   console.log('[Tienda] Marca aplicada:', applied, 'variables');
 });
 
-// Inicializar router
-initRouter();
+// Inicializar router (si el módulo de pedidos está apagado, la tienda muestra un aviso y nada más)
+cargarModulosApagados().then(() => {
+  if (!moduloActivo('Pedidos')) {
+    mostrarNoDisponible(document.getElementById('app-root'), 'La tienda online no está disponible en este sistema.');
+    return;
+  }
+  initRouter();
+});
 
 const appRoot = document.getElementById('app-root');
 const headerActions = document.getElementById('headerActions');
