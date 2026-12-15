@@ -79,4 +79,26 @@ public sealed class ImagenesYDatosTests
         var f = ImportarDatosCommand.LeerFilas(csv, ImportarDatosCommand.LeerMapeo(Path.Combine(dir, "mapeo.json"))).Single();
         Assert.Equal(("Z9", "Taza", 250m, 12m), (f.Codigo, f.Nombre, f.Precio, f.Stock));
     }
+
+    [Theory]
+    [InlineData("1500", 1500)]
+    [InlineData("1500.5", 1500.5)]
+    [InlineData("1500,5", 1500.5)]
+    [InlineData("1.500,50", 1500.5)]
+    [InlineData("$ 250", 250)]
+    public void ParseNumero_AcceptsLocalFormats(string texto, double esperado) =>
+        Assert.Equal((decimal)esperado, ImportarDatosCommand.ParseNumero(texto));
+
+    [Fact]
+    public void LeerFilas_RejectsMissingOrInvalidPrice_InsteadOfZero()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "px-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var csv = Path.Combine(dir, "p.csv");
+        File.WriteAllText(csv, "codigo,nombre,precio\nA,Ok,100\nB,SinPrecio,\nC,Raro,abc\nD,Negativo,-5\n");
+        var rechazadas = new List<string>();
+        var filas = ImportarDatosCommand.LeerFilas(csv, null, rechazadas);
+        Assert.Single(filas);
+        Assert.Equal(3, rechazadas.Count);
+    }
 }

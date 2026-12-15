@@ -28,18 +28,30 @@ public static class ImportarDatosCommand
         return m.ToDictionary(kv => kv.Key.Trim().ToLowerInvariant(), kv => kv.Value.Trim());
     }
 
-    public static List<FilaProducto> LeerFilas(string planilla, Dictionary<string, string>? mapeo = null)
+    /// <summary>Acepta "1500", "1500.5", "1500,5" y "1.500,50". Devuelve null si no es un número.</summary>
+    public static decimal? ParseNumero(string? texto)
+    {
+        if (string.IsNullOrWhiteSpace(texto)) return null;
+        var t = texto.Trim().Replace("$", "").Replace(" ", "");
+        if (t.Contains(',') && t.Contains('.')) t = t.Replace(".", "").Replace(',', '.');
+        else if (t.Contains(',')) t = t.Replace(',', '.');
+        return decimal.TryParse(t, NumberStyles.Number, CultureInfo.InvariantCulture, out var d) ? d : null;
+    }
+
+    public static List<FilaProducto> LeerFilas(string planilla, Dictionary<string, string>? mapeo = null, List<string>? rechazadas = null)
     {
         mapeo ??= new();
         var filas = new List<FilaProducto>();
         foreach (IDictionary<string, object?> row in MiniExcel.Query(planilla, useHeaderRow: true).Cast<IDictionary<string, object?>>())
         {
             string? Get(string k) { var col = mapeo.TryGetValue(k, out var c) ? c : k; return row.FirstOrDefault(kv => string.Equals(kv.Key.Trim(), col, StringComparison.OrdinalIgnoreCase)).Value?.ToString()?.Trim(); }
-            decimal Num(string k) => decimal.TryParse(Get(k)?.Replace(',', '.'), NumberStyles.Any, CultureInfo.InvariantCulture, out var d) ? d : 0m;
             var codigo = Get("codigo");
             var nombre = Get("nombre");
             if (string.IsNullOrWhiteSpace(codigo) || string.IsNullOrWhiteSpace(nombre)) continue;
-            filas.Add(new FilaProducto(codigo, nombre, Get("descripcion"), Num("precio"), Num("stock"), Get("foto")));
+            // Un precio faltante o ilegible NO se convierte en 0 (se vendería gratis): la fila se rechaza y se informa.
+            var precio = ParseNumero(Get("precio"));
+            if (precio is null || precio < 0) { rechazadas?.Add($"{codigo}: precio inválido '{Get("precio")}'"); continue; }
+            filas.Add(new FilaProducto(codigo, nombre, Get("descripcion"), precio.Value, ParseNumero(Get("stock")) ?? 0m, Get("foto")));
         }
 
         return filas;
@@ -73,7 +85,10 @@ public static class ImportarDatosCommand
         int creados = 0, actualizados = 0, sinFoto = 0;
 
         var mapeoRuta = Environment.GetEnvironmentVariable("IMPORT_MAPEO") ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(planilla))!, "mapeo.json");
-        foreach (var f in LeerFilas(planilla, LeerMapeo(mapeoRuta)))
+        var rechazadas = new List<string>();
+        var filasValidas = LeerFilas(planilla, LeerMapeo(mapeoRuta), rechazadas);
+        foreach (var r in rechazadas) logger.LogWarning("Fila rechazada: {Motivo}", r);
+        foreach (var f in filasValidas)
         {
             var p = await db.Productos.FirstOrDefaultAsync(x => x.SucursalId == sucursalId && x.Codigo == f.Codigo);
             if (p is null)
@@ -96,10 +111,10 @@ public static class ImportarDatosCommand
                 p.ImagenUrl = await ImagenService.GuardarProductoAsync(mediaRoot, p.Id, await File.ReadAllBytesAsync(foto));
                 await db.SaveChangesAsync();
             }
-            catch (InvalidDataException) { sinFoto++; logger.LogWarning("Foto inválida para {Codigo}: {Foto}", f.Codigo, foto); }
+            catch (Exception ex) when (ex is InvalidDataException or ArgumentException or IOException) { sinFoto++; logger.LogWarning("Foto inválida para {Codigo}: {Foto}", f.Codigo, foto); }
         }
 
-        logger.LogInformation("Importación lista: {Creados} creados, {Actualizados} actualizados, {SinFoto} sin foto.", creados, actualizados, sinFoto);
+        logger.LogInformation("Importación lista: {Creados} creados, {Actualizados} actualizados, {SinFoto} sin foto, {Rechazadas} filas rechazadas.", creados, actualizados, sinFoto, rechazadas.Count);
         return 0;
     }
 }
