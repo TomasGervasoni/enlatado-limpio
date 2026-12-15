@@ -91,7 +91,7 @@ requireAuth(appRoot, {
 
 async function cargarModulosApagados() {
   try {
-    const r = await fetch('/api/v1/modulos');
+    const r = await fetch('/api/v1/modulos', { signal: AbortSignal.timeout(3000) });
     globalThis.__modulosOff = r.ok ? (await r.json()).desactivados || [] : [];
   } catch {
     globalThis.__modulosOff = [];
