@@ -16,7 +16,7 @@ public static class ImagenService
         using var bitmap = decodificada ?? throw new InvalidDataException("El archivo no es una imagen válida.");
         var escala = Math.Min(1f, (float)MaxLado / Math.Max(bitmap.Width, bitmap.Height));
         using var final = escala < 1f
-            ? bitmap.Resize(new SKImageInfo((int)(bitmap.Width * escala), (int)(bitmap.Height * escala)), SKSamplingOptions.Default)
+            ? bitmap.Resize(new SKImageInfo(Math.Max(1, (int)(bitmap.Width * escala)), Math.Max(1, (int)(bitmap.Height * escala))), SKSamplingOptions.Default)
             : bitmap.Copy();
         using var image = SKImage.FromBitmap(final);
         using var data = image.Encode(SKEncodedImageFormat.Webp, Calidad);
